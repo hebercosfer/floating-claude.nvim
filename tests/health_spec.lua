@@ -1,8 +1,8 @@
 -- :checkhealth floating-claude, the inline mode section: what it tells you
--- about the three things inline mode leans on (Claude's hooks, a claudecode.nvim
--- that can show an edit unified, and the key), and what it says when one is
--- missing. Everything the section asks is stubbed, so the specs say what it
--- reports, not what happens to be installed.
+-- about the things inline mode leans on (Claude's hooks, a claudecode.nvim that
+-- can show an edit unified, the key, and the command a headless request runs),
+-- and what it says when one is missing. Everything the section asks is stubbed,
+-- so the specs say what it reports, not what happens to be installed.
 
 local compat = require("floating-claude.compat")
 local config = require("floating-claude.config")
@@ -298,6 +298,120 @@ describe("health: inline mode", function()
       config.options.inline.enabled = true
       health.inline()
       assert.truthy(mentions(lines("warn"), "not mapped"))
+    end)
+  end)
+  describe("the command a headless request runs", function()
+    local executable, found
+
+    before_each(function()
+      executable = vim.fn.executable
+      found = { claude = true }
+      vim.fn.executable = function(name)
+        return found[name] and 1 or 0
+      end
+    end)
+
+    after_each(function()
+      vim.fn.executable = executable
+    end)
+
+    it("is information, not a warning, while session mode is the default", function()
+      found.claude = false
+      health.inline()
+      assert.same({}, lines("warn"))
+      local info = mentions(lines("info"), "`claude`")
+      assert.truthy(info)
+      assert.truthy(info.msg:find("not an executable", 1, true))
+      assert.truthy(info.msg:find("session mode", 1, true))
+    end)
+
+    it("says it can run, in the default mode, as information", function()
+      health.inline()
+      assert.truthy(mentions(lines("info"), "`claude` is an executable"))
+      assert.is_nil(mentions(lines("ok"), "`claude`"))
+    end)
+
+    it("is checked by the command's first word, as configured", function()
+      config.setup({ inline = { mode = "headless", headless = { cmd = { "npx", "claude" } } } })
+      found = { npx = true }
+      health.inline()
+      assert.truthy(mentions(lines("ok"), "`npx` is an executable"))
+    end)
+
+    describe('with inline.mode = "headless"', function()
+      before_each(function()
+        config.setup({ inline = { mode = "headless" } })
+        keymaps.apply()
+      end)
+
+      it("is satisfied by a command it can run", function()
+        health.inline()
+        assert.truthy(mentions(lines("ok"), "`claude` is an executable"))
+        assert.same({}, lines("warn"))
+      end)
+
+      it("warns, with what is lost and a way back, when it cannot", function()
+        found.claude = false
+        health.inline()
+        local warn = mentions(lines("warn"), "`claude`")
+        assert.truthy(warn)
+        assert.truthy(warn.msg:find("inline.headless.cmd", 1, true))
+        assert.truthy(warn.msg:find("every request on the key fails", 1, true))
+        assert.truthy(warn.advice and #warn.advice > 0)
+      end)
+
+      it("warns when no command is named", function()
+        config.setup({ inline = { mode = "headless", headless = { cmd = {} } } })
+        health.inline()
+        local warn = mentions(lines("warn"), "names no command")
+        assert.truthy(warn)
+        assert.truthy(warn.advice and #warn.advice > 0)
+      end)
+
+      it("does not warn about hooks Claude is not heard through, which it does not need", function()
+        claude_running()
+        session.info = function()
+          return { active = false, reason = "hooks = false in setup()" }
+        end
+        health.inline()
+        assert.same({}, lines("warn"))
+        local info = mentions(lines("info"), "hooks = false in setup()")
+        assert.truthy(info)
+        assert.truthy(info.msg:find("refuses every session request", 1, true))
+        assert.truthy(info.msg:find("headless requests do not need this", 1, true))
+      end)
+
+      it("does not warn about hooks before Claude has started either", function()
+        config.setup({ inline = { mode = "headless" }, hooks = false })
+        health.inline()
+        assert.same({}, lines("warn"))
+        assert.truthy(mentions(lines("info"), "hooks = false"))
+      end)
+
+      it("does not warn that edits cannot open unified in your window", function()
+        answers.unified = false
+        health.inline()
+        assert.same({}, lines("warn"))
+        local info = mentions(lines("info"), "unified diff")
+        assert.truthy(info)
+        assert.truthy(info.msg:find("headless requests do not need this", 1, true))
+      end)
+
+      it("still warns about the key", function()
+        config.setup({ inline = { mode = "headless" }, keymaps = { inline = "<leader>ai" } })
+        keymaps.apply()
+        config.options.inline.enabled = false
+        keymaps.apply()
+        config.options.inline.enabled = true
+        health.inline()
+        assert.truthy(mentions(lines("warn"), "not mapped"))
+      end)
+
+      it("still says the hooks are fine, when they are", function()
+        claude_running()
+        health.inline()
+        assert.truthy(mentions(lines("ok"), "hooks"))
+      end)
     end)
   end)
 end)

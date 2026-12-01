@@ -21,8 +21,10 @@ local function launch_command()
 end
 
 -- Inline mode: what it leans on, and what you lose without each. The hooks are
--- what a request is followed by; the unified diff is how its edit reaches your
--- window; the key is how you ask.
+-- what a session request is followed by; the unified diff is how its edit reaches
+-- your window; the key is how you ask. A headless request leans on none of the
+-- first two, only on the command it runs. Which of them is a warning depends on
+-- what the key does (`inline.mode`): what the other mode needs is information.
 ---@param cmd string|nil the command Claude is started with; read from claudecode.nvim when left out
 ---@param cli string|false|nil that CLI's version, when the caller has asked already: false for one it could not read
 function M.inline(cmd, cli)
@@ -33,10 +35,46 @@ function M.inline(cmd, cli)
     return
   end
 
+  -- The command a headless request runs ------------------------------------------
+  local headless = options.mode == "headless"
+  local name = type(options.headless.cmd) == "table" and options.headless.cmd[1] or nil
+  if name and vim.fn.executable(name) == 1 then
+    local msg = ("`%s` is an executable, so `:FloatingClaudeInline headless` can run a request"):format(
+      name
+    )
+    if headless then
+      health.ok(msg)
+    else
+      health.info(msg)
+    end
+  else
+    local msg = name
+        and ("`%s` (inline.headless.cmd) is not an executable, so a headless request cannot run"):format(
+          name
+        )
+      or "inline.headless.cmd names no command, so a headless request cannot run"
+    local advice =
+      { "Install the Claude Code CLI, or set inline.headless.cmd to the command that runs it" }
+    if headless then
+      health.warn(msg .. '; with inline.mode = "headless" every request on the key fails', advice)
+    else
+      health.info(msg .. " (session mode, the default, does not need it)")
+    end
+  end
+
+  -- What session mode leans on is only a warning when it is what the key does.
+  local function warn(msg, advice)
+    if headless then
+      health.info(msg .. " (headless requests do not need this)")
+    else
+      health.warn(msg, advice)
+    end
+  end
+
   -- Claude's hooks ---------------------------------------------------------------
   local function without_hooks(why)
-    health.warn(
-      ("Claude is not heard through its hooks (%s), so inline mode refuses every request until it is"):format(
+    warn(
+      ("Claude is not heard through its hooks (%s), so inline mode refuses every session request until it is"):format(
         why or "no reason given"
       ),
       {
@@ -71,7 +109,7 @@ function M.inline(cmd, cli)
       without_hooks("the claude command already passes --settings")
     elseif not cli then
       -- As the CLI check does: the command may start by a path we cannot see.
-      health.warn(
+      warn(
         ("could not read the Claude Code version from `%s`, so it is not known whether inline mode will hear Claude through its hooks"):format(
           cmd
         ),
@@ -105,7 +143,7 @@ function M.inline(cmd, cli)
       health.ok("claudecode.nvim can show an edit as a unified diff in your window")
     end
   else
-    health.warn(
+    warn(
       "this claudecode.nvim cannot show an edit as a unified diff in your window: it opens in claudecode.nvim's own layout, in a new tab, as other diffs do",
       {
         ("Update claudecode.nvim; this plugin is tested against %s (%s)"):format(

@@ -4,8 +4,7 @@
 -- input under the range and, once you submit, hands the instruction to
 -- submit(). That is the seam: session mode (typed into the Claude the float is
 -- running) and headless mode (a `claude -p` of its own) each start from there,
--- by `ctx.mode`, and until headless does, it only shows the instruction back
--- as the first inline line.
+-- by `ctx.mode`.
 --
 -- Session mode is wired here. A request goes out as a paste into Claude's
 -- terminal -- at once, or once its turn is over, by inline.when_busy -- and is
@@ -14,20 +13,29 @@
 -- declined, a prompt Claude never took). request.lua decides what each means;
 -- this file feeds it and draws what it says, as the lines under the code.
 --
+-- Headless mode needs none of that. A request is a `claude -p` that is sent the
+-- code (headless/process.lua, headless/reply.lua) and whose reply is read as it
+-- arrives: an answer shows on the lines, an edit lands in the buffer
+-- (headless/apply.lua) as a review to accept or as a stream.
+--
 -- One request is in flight at a time, across both modes: `current`. It is taken
 -- when a request goes out or waits, and let go when it ends -- whichever way --
--- or when its lines are cleared. The lines stay after it.
+-- or when its lines are cleared. The lines stay after it, and so does a review
+-- that waits for you: that is not a request.
 --
 -- From the moment a request is sent until it ends, claudecode.nvim's diffs open
 -- the inline way, and the one for the request's file in the window it was asked
 -- from (diff.lua).
 
+local apply_edit = require("floating-claude.inline.headless.apply")
 local config = require("floating-claude.config")
 local diff = require("floating-claude.inline.diff")
 local input = require("floating-claude.inline.input")
 local lines = require("floating-claude.inline.lines")
 local parser = require("floating-claude.parser")
+local process = require("floating-claude.inline.headless.process")
 local record = require("floating-claude.hooks.record")
+local reply = require("floating-claude.inline.headless.reply")
 local request = require("floating-claude.inline.request")
 local send = require("floating-claude.inline.send")
 local session = require("floating-claude.hooks.session")
@@ -52,12 +60,13 @@ local EXITED = "Claude exited · start it with :ClaudeCode"
 
 -- The request in flight, and what is following it.
 ---@class floating_claude.InlineRun
----@field req floating_claude.InlineRequest
+---@field req floating_claude.InlineRequest|nil a session request; a headless one has none
 ---@field buf integer
 ---@field win integer the window it was asked from
 ---@field timer uv.uv_timer_t|nil
 ---@field diff boolean whether its diffs are being looked after (diff.begin)
 ---@field count integer|nil the buffer's line count when it last changed under the request
+---@field cancel fun()|nil headless: stops the process and gives back what it holds
 
 ---@type floating_claude.InlineRun|nil
 local current = nil
@@ -90,6 +99,11 @@ local function finish(run)
     return
   end
   current = nil
+  if run.cancel then
+    -- Headless: no timer, no listener, no diff.
+    run.cancel()
+    return
+  end
   if run.timer then
     run.timer:stop()
     if not run.timer:is_closing() then
@@ -401,12 +415,363 @@ local function start_session(ctx, instruction)
   settle(run, true, { row = ctx.row, first_row = ctx.first_row })
 end
 
--- Headless mode is a `claude -p` of its own, and starts here once it exists.
--- Until then the instruction is only shown back.
+-- What the lines say of a headless request, besides the instruction and Claude's words.
+local THINKING = "thinking…"
+local EDITING = "editing…"
+local NO_REPLY = "no reply"
+local EDITED = "edited · u undoes it"
+local REJECTED = "rejected"
+local STALE = "the lines changed since Claude was asked · nothing written"
+local STOPPED = "stopped: the buffer changed under the edit · u undoes what was written"
+local PARTLY = "partly written · u undoes it"
+local READ_ONLY = "can't edit: the buffer is not modifiable"
+local REVIEW = ("accept %s · reject %s"):format(apply_edit.KEYS.accept, apply_edit.KEYS.reject)
+
+-- The last paragraph of `body`, on one line: what the lines show of an answer
+-- that is still being written.
+---@param body string
+---@return string
+local function latest_paragraph(body)
+  local last
+  for paragraph in (body .. "\n\n"):gmatch("(.-)\n%s*\n") do
+    if paragraph:match("%S") then
+      last = paragraph
+    end
+  end
+  return last and vim.trim((last:gsub("%s+", " "))) or ""
+end
+
+-- The lines of an edit's body. While the reply is arriving the last of them is
+-- a line still being written, so it is left out until a newline follows it; once
+-- the reply is whole every line counts, minus the empty one a final newline
+-- leaves.
+---@param body string
+---@param whole boolean
+---@return string[]
+local function edit_lines(body, whole)
+  local out = vim.split(body, "\n", { plain = true })
+  if not whole or out[#out] == "" then
+    table.remove(out)
+  end
+  return out
+end
+
+-- The whole answer, in a scratch float: `q` or <Esc> closes it.
+---@param text string
+local function open_answer(text)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].filetype = "markdown"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(vim.trim(text), "\n", { plain = true }))
+  vim.bo[buf].modifiable = false
+  local width = math.max(20, math.min(100, math.floor(vim.o.columns * 0.8)))
+  local most = math.max(3, math.floor(vim.o.lines * 0.8))
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "editor",
+    width = width,
+    height = most,
+    row = math.floor((vim.o.lines - most) / 2),
+    col = math.floor((vim.o.columns - width) / 2),
+    style = "minimal",
+    border = "rounded",
+    title = " Claude ",
+    title_pos = "center",
+  })
+  vim.wo[win].wrap = true
+  vim.wo[win].linebreak = true
+  -- No taller than the answer is.
+  local rows = vim.api.nvim_win_text_height(win, {}).all
+  vim.api.nvim_win_set_height(win, math.max(1, math.min(rows, most)))
+  for _, lhs in ipairs({ "q", "<Esc>" }) do
+    vim.keymap.set("n", lhs, function()
+      if vim.api.nvim_win_is_valid(win) then
+        vim.api.nvim_win_close(win, true)
+      end
+    end, { buffer = buf, nowait = true, desc = "Close the answer" })
+  end
+end
+
+-- What is sent with the instruction: the selection, the lines around it, and the
+-- diagnostics in it. The buffer as it is, saved or not.
+---@param ctx floating_claude.InlineContext
+---@param instruction string
+---@return table
+local function headless_context(ctx, instruction)
+  local buf = ctx.buf
+  local count = vim.api.nvim_buf_line_count(buf)
+  local last = math.min(ctx.row, count - 1)
+  local first = math.min(ctx.first_row, last)
+  local around = math.max(0, config.options.inline.headless.context_lines)
+  local name = vim.api.nvim_buf_get_name(buf)
+
+  local diagnostics = vim.tbl_filter(function(d)
+    return d.lnum >= first and d.lnum <= last
+  end, vim.diagnostic.get(buf))
+  table.sort(diagnostics, function(a, b)
+    return a.lnum < b.lnum or (a.lnum == b.lnum and a.col < b.col)
+  end)
+
+  return {
+    file = name ~= "" and vim.fn.fnamemodify(name, ":.") or "[No Name]",
+    filetype = vim.bo[buf].filetype,
+    line1 = first + 1,
+    line2 = last + 1,
+    lines = vim.api.nvim_buf_get_lines(buf, first, last + 1, false),
+    before = vim.api.nvim_buf_get_lines(buf, math.max(0, first - around), first, false),
+    after = vim.api.nvim_buf_get_lines(buf, last + 1, math.min(count, last + 1 + around), false),
+    diagnostics = vim.tbl_map(function(d)
+      local severity = vim.diagnostic.severity[d.severity or vim.diagnostic.severity.ERROR]
+      return ("%d:%d %s: %s"):format(
+        d.lnum + 1,
+        d.col + 1,
+        (severity or "ERROR"):lower(),
+        vim.trim((d.message:gsub("%s+", " ")))
+      )
+    end, diagnostics),
+    instruction = instruction,
+  }
+end
+
+-- Headless mode: a `claude -p` of its own, sent the code in front of you.
 ---@param ctx floating_claude.InlineContext
 ---@param instruction string
 local function start_headless(ctx, instruction)
-  lines.render(ctx.buf, ctx.row, { "▸ " .. instruction }, { first_row = ctx.first_row })
+  local options = config.options.inline.headless
+  local buf = ctx.buf
+  -- Before the place is taken: what cannot be built must not leave it held.
+  local sent = headless_context(ctx, instruction)
+  local prompt = reply.prompt(sent)
+
+  local run = { buf = buf, win = ctx.win, diff = false }
+  current = run
+
+  -- What the reply has been so far, and what the lines show of it.
+  local h = {
+    asked = vim.trim((instruction:gsub("%s+", " "))),
+    text = "", -- everything Claude said
+    kind = "pending", -- as reply.parse reads it
+    body = "",
+    count = 0, -- the lines of the edit given to `edit`
+    done = false,
+    failed = nil, ---@type string|nil
+    outcome = nil, ---@type string|nil what became of an edit
+  }
+  ---@type floating_claude.Review|floating_claude.Stream|nil
+  local edit
+  local handle
+  local group
+
+  local function items()
+    local out = { "▸ " .. h.asked }
+    if h.failed then
+      table.insert(out, "Claude: " .. h.failed)
+    elseif h.kind == "answer" and (h.done or h.body:match("%S")) then
+      local paragraph = latest_paragraph(h.body)
+      table.insert(out, paragraph ~= "" and ("Claude: " .. paragraph) or NO_REPLY)
+    elseif h.kind == "edit" and not h.done then
+      table.insert(out, EDITING)
+    elseif not h.done then
+      table.insert(out, THINKING)
+    end
+    if h.outcome then
+      table.insert(out, h.outcome)
+    end
+    return out
+  end
+
+  -- Where the lines hang from, when the code under them has moved on its own
+  -- account: after a stream's writes, the rows it holds.
+  local function place()
+    if edit and options.apply == "stream" and not edit.stopped then
+      local first, last = edit.range()
+      return { row = last, first_row = first }
+    end
+  end
+
+  local function show(at)
+    if not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    local enter
+    if h.kind == "answer" and h.body:match("%S") then
+      local whole = h.body
+      enter = function()
+        open_answer(whole)
+      end
+    end
+    lines.render(buf, at and at.row, items(), { first_row = at and at.first_row, on_enter = enter })
+  end
+
+  -- Let go of the request, and of the process and the buffer lock it holds.
+  run.cancel = function()
+    if group then
+      pcall(vim.api.nvim_del_augroup_by_id, group)
+      group = nil
+    end
+    if handle then
+      handle.stop()
+    end
+    if edit and options.apply == "stream" then
+      edit.finish()
+    end
+  end
+
+  local function review_ended(how)
+    -- A request that failed says so; what became of its edit is not news.
+    h.outcome = not h.failed
+        and (how == "accepted" and EDITED or how == "rejected" and REJECTED or STALE)
+      or nil
+    -- Rejected while Claude was still writing: that is a cancel.
+    finish(run)
+    show()
+  end
+
+  -- Give what has been read of the edit to the review or the stream. `whole`: the
+  -- reply is over, so the last line counts and an empty edit is one that deletes.
+  ---@param whole boolean
+  ---@return boolean ok false when the edit cannot go on
+  local function step_edit(whole)
+    local all = edit_lines(h.body, whole)
+    if not edit then
+      if not vim.bo[buf].modifiable then
+        h.outcome = READ_ONLY
+        return false
+      end
+      -- The range where the code is now, wherever the lines have followed it to.
+      local first, last = lines.range(buf)
+      first, last = first or ctx.first_row, last or ctx.row
+      if options.apply == "stream" then
+        if not whole and #all == 0 then
+          return true
+        end
+        -- An edit is written over the lines Claude was sent, and only those: if
+        -- they have been changed since, it would overwrite what you did while it
+        -- thought. (A review shows what it would replace, and checks it again
+        -- when you accept.)
+        if
+          not vim.deep_equal(vim.api.nvim_buf_get_lines(buf, first, last + 1, false), sent.lines)
+        then
+          h.outcome = STALE
+          return false
+        end
+        edit = apply_edit.stream(buf, first + 1, last + 1)
+      else
+        edit = apply_edit.review(buf, first + 1, last + 1, {
+          can_accept = function()
+            return h.done
+          end,
+          on_end = review_ended,
+        })
+      end
+    end
+    -- A reply can reshape what it has said (a fence closing), but never takes
+    -- back a line already drawn: the whole reply settles it.
+    if not whole and #all < h.count then
+      return true
+    end
+    h.count = #all
+    edit.update(all)
+    if options.apply == "stream" and edit.stopped then
+      h.outcome = STOPPED
+      return false
+    end
+    return true
+  end
+
+  -- The request cannot go on: stop it, and show where it stands.
+  local function abandon()
+    h.done = true
+    finish(run)
+    show(place())
+  end
+
+  local function guard()
+    if current ~= run then
+      return false
+    end
+    if not vim.api.nvim_buf_is_valid(buf) then
+      finish(run)
+      return false
+    end
+    return true
+  end
+
+  show({ row = ctx.row, first_row = ctx.first_row })
+  -- Without a buffer there is nowhere to show the reply, and nothing to edit.
+  group = vim.api.nvim_create_augroup("FloatingClaudeInlineHeadless" .. buf, { clear = true })
+  vim.api.nvim_create_autocmd("BufUnload", {
+    group = group,
+    buffer = buf,
+    once = true,
+    callback = function()
+      vim.schedule(function()
+        finish(run)
+      end)
+    end,
+  })
+
+  -- A command that cannot even be started (not a list, say) throws: it must not
+  -- leave the place held.
+  local ok, result = pcall(process.start, {
+    cmd = options.cmd,
+    model = options.model or false,
+    system = reply.SYSTEM,
+    prompt = prompt,
+    on_delta = function(piece)
+      if not guard() then
+        return
+      end
+      h.text = h.text .. piece
+      local parsed = reply.parse(h.text)
+      h.kind, h.body = parsed.kind, parsed.body
+      if h.kind == "edit" and not step_edit(false) then
+        return abandon()
+      end
+      show(place())
+    end,
+    on_done = function()
+      if not guard() then
+        return
+      end
+      local parsed = reply.parse(h.text)
+      if parsed.kind == "pending" then
+        -- It never got past its first word: what there is, is an answer.
+        parsed = { kind = "answer", body = h.text:match("%S") and h.text or "" }
+      end
+      h.kind, h.body = parsed.kind, parsed.body
+      h.done = true
+      if h.kind == "edit" then
+        if not step_edit(true) then
+          return abandon()
+        end
+        h.outcome = options.apply == "stream" and EDITED or REVIEW
+      end
+      -- The request is over; a review is still waiting for you.
+      finish(run)
+      show(place())
+    end,
+    on_error = function(msg)
+      if not guard() then
+        return
+      end
+      h.failed = msg
+      if edit then
+        if options.apply == "stream" then
+          edit.finish()
+          h.outcome = PARTLY
+        else
+          edit.reject()
+        end
+      end
+      abandon()
+    end,
+  })
+  if ok then
+    handle = result
+  else
+    h.failed = "cannot start the request: " .. vim.trim((tostring(result):gsub("^.-:%d+: ", "")))
+    abandon()
+  end
 end
 
 ---@param ctx floating_claude.InlineContext
@@ -416,6 +781,8 @@ local function submit(ctx, instruction)
   if refused(ctx.mode) then
     return
   end
+  -- A review this buffer was waiting on is rejected: this request replaces it.
+  apply_edit.clear(ctx.buf)
   if ctx.mode == "headless" then
     start_headless(ctx, instruction)
   else
@@ -458,7 +825,8 @@ end
 --- lines stay, and so does <CR> on them.
 function M.claude_exited()
   local run = current
-  if not run then
+  -- A headless request has a process of its own: Claude in the float is not its job.
+  if not run or run.cancel then
     return
   end
   run.req.phase, run.req.note = "failed", EXITED
@@ -469,14 +837,28 @@ end
 --- belong to, if one is in flight: it goes on in Claude, but nothing follows it
 --- here, and the next request is free to go (waiting its turn if Claude is busy).
 --- This is a choice beyond the spec, for a request stuck for any reason has no
---- other way out, in any phase.
+--- other way out, in any phase. A headless request is stopped, which is how it is
+--- cancelled, and a review waiting for you is rejected.
 ---@param buf integer|nil defaults to the current buffer
 function M.clear(buf)
   buf = buf or vim.api.nvim_get_current_buf()
   if current and current.buf == buf then
     finish(current)
   end
+  -- A review is rejected with the lines it was announced on.
+  apply_edit.clear(buf)
   lines.clear(buf)
 end
+
+-- A headless request is a process of ours: it does not outlive Neovim.
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  group = vim.api.nvim_create_augroup("FloatingClaudeInlineLeave", { clear = true }),
+  desc = "Stop the headless inline request, if there is one",
+  callback = function()
+    if current and current.cancel then
+      finish(current)
+    end
+  end,
+})
 
 return M
