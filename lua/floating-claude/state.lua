@@ -6,6 +6,9 @@ local M = {
   buf = -1,
   win = -1,
   jobid = -1,
+  -- The directory Claude was started in, absolute: what it resolves an
+  -- @-mention against. nil while no Claude runs.
+  cwd = nil,
   -- The minimized "notification" window that tails the latest message.
   mini_buf = -1,
   mini_win = -1,

@@ -123,6 +123,63 @@ describe("inline request", function()
       )
     end)
 
+    -- Claude resolves a mention against its own working directory, which is
+    -- where it was started: not Neovim's, which :cd or :lcd may have moved.
+    describe("relative to Claude's working directory", function()
+      it("is the path under it", function()
+        assert.equals(
+          "@lua/net.lua#L1-2 x",
+          prompt({
+            file = "/work/app/lua/net.lua",
+            cwd = "/work/app",
+            line1 = 1,
+            line2 = 2,
+            instruction = "x",
+          })
+        )
+      end)
+
+      it("takes a directory given with a trailing slash alike", function()
+        assert.equals(
+          "@lua/net.lua#L1-2 x",
+          prompt({
+            file = "/work/app/lua/net.lua",
+            cwd = "/work/app/",
+            line1 = 1,
+            line2 = 2,
+            instruction = "x",
+          })
+        )
+      end)
+
+      it("is the full path for a file outside it, wherever Neovim is", function()
+        assert.equals(
+          "@" .. vim.fn.getcwd() .. "/lua/net.lua#L1-2 x",
+          prompt({ cwd = "/work/app", line1 = 1, line2 = 2, instruction = "x" })
+        )
+      end)
+
+      it("is the full path for a file in a directory that only starts like it", function()
+        assert.equals(
+          "@/work/application/net.lua#L1-2 x",
+          prompt({
+            file = "/work/application/net.lua",
+            cwd = "/work/app",
+            line1 = 1,
+            line2 = 2,
+            instruction = "x",
+          })
+        )
+      end)
+
+      it("is the root's whole tree when Claude runs at the root", function()
+        assert.equals(
+          "@work/net.lua#L1-2 x",
+          prompt({ file = "/work/net.lua", cwd = "/", line1 = 1, line2 = 2, instruction = "x" })
+        )
+      end)
+    end)
+
     it("names the range in words when the path has a space, which a mention cannot hold", function()
       assert.equals(
         "In my notes/net.lua, lines 1-2: x",
@@ -758,10 +815,10 @@ describe("inline request", function()
         instruction = "add a retry\n  with backoff",
         mention = "at",
       })
-      assert.same(
-        { "▸ add a retry with backoff", "waiting for Claude to finish" },
-        request.items(req)
-      )
+      assert.same({
+        "▸ add a retry with backoff",
+        "waiting for Claude to finish · :FloatingClaudeInline clear cancels",
+      }, request.items(req))
     end)
 
     it("is the instruction alone once sent, until Claude takes it", function()

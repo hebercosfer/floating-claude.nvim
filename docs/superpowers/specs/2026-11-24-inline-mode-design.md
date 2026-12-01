@@ -1,7 +1,7 @@
 # Inline mode: ask Claude about the code in front of you
 
-Design, 2026-11-24. Branch `feature/InlineMode`. Status: waiting for Heber's
-approval; nothing is built yet.
+Design, 2026-11-24. Branch `feature/InlineMode`. Status: built on
+`feature/InlineMode`, pending Heber's hand walk-through.
 
 ## Why
 

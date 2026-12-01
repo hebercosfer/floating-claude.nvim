@@ -349,7 +349,7 @@ end
 ---@return string|nil
 local function refusal(mode)
   if current then
-    return "An inline request is already running"
+    return "An inline request is already running · " .. request.CANCEL .. " it"
   end
   if mode ~= "session" then
     return nil
@@ -399,24 +399,35 @@ end
 ---@param ctx floating_claude.InlineContext
 ---@param instruction string
 local function start_session(ctx, instruction)
+  -- The lines go up before the save, for their mark is what follows the code:
+  -- saving runs BufWritePre, where a formatter may move it, and Claude is asked
+  -- about the lines where the save has left them.
+  lines.render(ctx.buf, ctx.row, { "▸ " .. vim.trim((instruction:gsub("%s+", " "))) }, {
+    first_row = ctx.first_row,
+    on_enter = open_claude,
+  })
   local unsaved = save(ctx.buf)
   if unsaved then
+    lines.clear(ctx.buf)
     vim.notify(unsaved, vim.log.levels.WARN)
     return
   end
+  local first, last = lines.range(ctx.buf)
+  first, last = first or ctx.first_row, last or ctx.row
   local req = request.new({
     file = vim.api.nvim_buf_get_name(ctx.buf),
-    line1 = ctx.first_row + 1,
-    line2 = ctx.row + 1,
+    cwd = state.cwd,
+    line1 = first + 1,
+    line2 = last + 1,
     instruction = instruction,
   })
   local run = acquire(ctx.buf, ctx.win, req)
   apply(run, verdict())
-  settle(run, true, { row = ctx.row, first_row = ctx.first_row })
+  settle(run, true, { row = last, first_row = first })
 end
 
 -- What the lines say of a headless request, besides the instruction and Claude's words.
-local THINKING = "thinking…"
+local THINKING = "thinking… · " .. request.CANCEL
 local EDITING = "editing…"
 local NO_REPLY = "no reply"
 local EDITED = "edited · u undoes it"
@@ -640,20 +651,21 @@ local function start_headless(ctx, instruction)
       -- The range where the code is now, wherever the lines have followed it to.
       local first, last = lines.range(buf)
       first, last = first or ctx.first_row, last or ctx.row
+      if options.apply == "stream" and not whole and #all == 0 then
+        return true
+      end
+      -- An edit is over the lines Claude was sent, and only those: if they have
+      -- been changed since -- a line typed over, or one put in among them, which
+      -- the range above cannot tell -- a stream would overwrite what you did
+      -- while it thought, and a review would offer to. (A review goes on looking
+      -- after its own lines, and checks them again when you accept.)
+      if
+        not vim.deep_equal(vim.api.nvim_buf_get_lines(buf, first, last + 1, false), sent.lines)
+      then
+        h.outcome = STALE
+        return false
+      end
       if options.apply == "stream" then
-        if not whole and #all == 0 then
-          return true
-        end
-        -- An edit is written over the lines Claude was sent, and only those: if
-        -- they have been changed since, it would overwrite what you did while it
-        -- thought. (A review shows what it would replace, and checks it again
-        -- when you accept.)
-        if
-          not vim.deep_equal(vim.api.nvim_buf_get_lines(buf, first, last + 1, false), sent.lines)
-        then
-          h.outcome = STALE
-          return false
-        end
         edit = apply_edit.stream(buf, first + 1, last + 1)
       else
         edit = apply_edit.review(buf, first + 1, last + 1, {
