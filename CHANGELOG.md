@@ -41,6 +41,30 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   your window, and which key is mapped, with what you lose in each case.
 - `FloatingClaudeInline` and `FloatingClaudeInlineAsk` highlight the lines under
   the code, and the one where Claude asks you something.
+- Headless inline mode: `inline.mode = "headless"` runs the request in a
+  `claude -p` of its own instead of the Claude the float is running, and
+  `:FloatingClaudeInline headless` or `session` runs one request the other way.
+  It needs neither the float's Claude, nor hooks, nor claudecode.nvim. Each
+  request is a fresh process with no tools and none of your settings, hooks,
+  slash commands or MCP servers, so it only sees what it is sent: the file name,
+  your lines, `inline.headless.context_lines` lines either side of them (40) and
+  the diagnostics in them. Claude answers or edits: an answer shows its latest
+  paragraph under the code, and `<CR>` opens the whole of it in a float.
+- An edit lands as `inline.headless.apply` says. `"review"`, the default, leaves
+  your file alone while Claude writes: the old lines are struck through, the new
+  ones stream in below them as virtual lines, and `<leader>aa` accepts them as
+  one undo block while `<leader>ad` rejects them (in that buffer only, for as long
+  as the review waits). `"stream"` writes the lines into the buffer as they arrive,
+  in one undo block, with the buffer locked in between; it stops if something else
+  changes the buffer. `inline.headless.cmd` and `model` choose what runs.
+  `:FloatingClaudeInline clear` cancels a request in flight, and Neovim quitting
+  stops it.
+- `:checkhealth floating-claude` checks that `inline.headless.cmd` can run. With
+  `inline.mode = "headless"` that is the check that warns; what session mode needs
+  (the hooks, the unified diff) is information.
+- `ClaudeCodeInlineDiffAdd` and `ClaudeCodeInlineDiffDelete`, the groups the
+  review paints with, are defined as defaults (claudecode.nvim's own colours), so
+  they exist when claudecode.nvim has not defined them.
 
 ### Changed
 
@@ -56,9 +80,10 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 
 ### Compatibility
 
-- Inline mode needs Claude's hooks, so a Claude Code new enough to be heard
-  through them, and for the diff in your window a claudecode.nvim that passes
-  `compat.unified_diff()`. The pinned pair has not moved.
+- Inline mode in session mode needs Claude's hooks, so a Claude Code new enough
+  to be heard through them, and for the diff in your window a claudecode.nvim
+  that passes `compat.unified_diff()`. Headless mode needs only a `claude` it can
+  run. The pinned pair has not moved.
 - float-claude.nvim maps the same default `<leader>ai`. If you install both,
   remap one of them.
 

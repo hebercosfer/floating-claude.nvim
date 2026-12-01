@@ -9,7 +9,8 @@
 --
 --   events  (string|table)[]  What to print, in order, one line each. A string
 --                             is a text delta of that text; a table is printed
---                             as the JSON line it is.
+--                             as the JSON line it is, except { pause = ms },
+--                             which waits that long and prints nothing.
 --   result  table|false       The final `result` line: these fields over
 --                             {type="result", subtype="success", is_error=false}.
 --                             false prints none. Default: a success.
@@ -68,6 +69,8 @@ for _, event in ipairs(script.events or {}) do
         delta = { type = "text_delta", text = event },
       },
     })
+  elseif event.pause then
+    vim.uv.sleep(event.pause)
   else
     emit(event)
   end
