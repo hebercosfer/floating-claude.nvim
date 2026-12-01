@@ -359,6 +359,28 @@ describe("the hooks session", function()
       session.on_record("b", nil)
     end)
 
+    it("hears them all though one of them fails, and says which failed", function()
+      local notify, notes = vim.notify, {}
+      vim.notify = function(msg, level)
+        table.insert(notes, { msg, level })
+      end
+      session.on_record("broken", function()
+        error("boom")
+      end)
+      local ok = pcall(session.inject, { event = "Stop", at = 1, message = "Done." })
+      session.on_record("broken", nil)
+      assert.is_true(ok)
+      assert.same({ { "Stop", "idle" } }, heard)
+      assert.is_true(vim.wait(500, function()
+        return #notes > 0
+      end))
+      vim.notify = notify
+      assert.equals(1, #notes)
+      assert.is_truthy(notes[1][1]:find("broken", 1, true))
+      assert.is_truthy(notes[1][1]:find("boom", 1, true))
+      assert.equals(vim.log.levels.ERROR, notes[1][2])
+    end)
+
     it("is still listening in the next session", function()
       session.stop()
       session.start_scripted()

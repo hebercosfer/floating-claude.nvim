@@ -58,6 +58,44 @@ describe("spawning Claude", function()
     assert.equals(0, post.sync(info.port, "t", "{}").code)
   end)
 
+  -- Where Claude runs is where its @-mentions are resolved (inline mode).
+  describe("Claude's working directory", function()
+    local home
+
+    before_each(function()
+      home = vim.fn.getcwd()
+    end)
+
+    after_each(function()
+      vim.cmd("cd " .. vim.fn.fnameescape(home))
+    end)
+
+    it("is Neovim's when claudecode.nvim gives none", function()
+      spawn()
+      assert.equals(vim.fn.getcwd(), state.cwd)
+    end)
+
+    it("is the one claudecode.nvim gives, made absolute", function()
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir .. "/sub", "p")
+      vim.cmd("cd " .. vim.fn.fnameescape(dir))
+      terminal.spawn(script, { ARGV_OUT = argv_out }, { cwd = "sub" }, false)
+      assert.equals(dir .. "/sub", state.cwd)
+    end)
+
+    it("is forgotten when Claude exits, or is closed", function()
+      spawn()
+      vim.fn.jobstop(state.jobid)
+      assert.is_true(vim.wait(3000, function()
+        return not state.buf_valid()
+      end))
+      assert.is_nil(state.cwd)
+      spawn()
+      terminal.close()
+      assert.is_nil(state.cwd)
+    end)
+  end)
+
   it("passes the command untouched on the fallback", function()
     config.setup({ version_check = false, hooks = false })
     local argv = spawn()
@@ -249,6 +287,42 @@ describe("spawning Claude", function()
       assert.same({ "▸ add a retry", "Claude exited · start it with :ClaudeCode" }, shown())
       assert.is_false(session.inline_active())
       assert.same({}, notes)
+    end)
+
+    -- What happens to an inline request is the least of it: Claude gone, the
+    -- session must go too, the port and the settings file with it.
+    describe("that fails to end", function()
+      local exited
+
+      before_each(function()
+        exited = inline.claude_exited
+        inline.claude_exited = function()
+          error("boom")
+        end
+      end)
+
+      after_each(function()
+        inline.claude_exited = exited
+      end)
+
+      it("does not keep the session from stopping when Claude exits", function()
+        spawn()
+        local info = session.info()
+        vim.fn.jobstop(state.jobid)
+        assert.is_true(vim.wait(3000, function()
+          return not state.buf_valid()
+        end))
+        assert.is_false(session.active())
+        assert.is_nil(vim.uv.fs_stat(info.settings_path))
+      end)
+
+      it("does not keep the session from stopping when Claude is closed", function()
+        spawn()
+        local info = session.info()
+        assert.has_no.errors(terminal.close)
+        assert.is_false(session.active())
+        assert.is_nil(vim.uv.fs_stat(info.settings_path))
+      end)
     end)
 
     it("ends as failed when Claude is closed", function()

@@ -721,6 +721,27 @@ describe("inline headless request", function()
       assert.equals(0, vim.tbl_count(buffer_maps(buf, "<leader>aa")))
     end)
 
+    -- The review is over the lines Claude was sent, and only those: changed
+    -- before the reply came, what it shows as replaced is not what Claude saw.
+    it("is not made over lines you changed while Claude was thinking", function()
+      ask("make it new", { events = { { pause = 600 }, "EDIT\nnew line\n" } })
+      vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "three, mine" })
+      wait_line("the lines changed since Claude was asked · nothing written")
+      assert.same({ "one", "two", "three, mine", "four", "five" }, text_of(buf))
+      assert.same({}, marks(buf))
+      assert.equals(0, vim.tbl_count(buffer_maps(buf, "<leader>aa")))
+      assert.is_true(free())
+    end)
+
+    it("is not made either when a line went in inside the range", function()
+      ask("make it new", { events = { { pause = 600 }, "EDIT\nnew line\n" } })
+      vim.api.nvim_buf_set_lines(buf, 2, 2, false, { "mine" })
+      wait_line("the lines changed since Claude was asked · nothing written")
+      assert.same({ "one", "two", "mine", "three", "four", "five" }, text_of(buf))
+      assert.same({}, marks(buf))
+      assert.is_true(free())
+    end)
+
     it("marks the lines where the code is by then, not where it was asked about", function()
       ask("make it new", { events = { "EDIT\nfirst\n" } })
       -- Before the reply can come: the code has moved down a line.
@@ -897,7 +918,10 @@ describe("inline headless request", function()
   describe("the request", function()
     it("shows the instruction at once, and that it is waiting", function()
       ask("add a retry", { result = false, hang = true })
-      assert.same({ "▸ add a retry", "thinking…" }, texts())
+      assert.same(
+        { "▸ add a retry", "thinking… · :FloatingClaudeInline clear cancels" },
+        texts()
+      )
       assert.equals(3, (shown()))
     end)
 
@@ -993,11 +1017,21 @@ describe("inline headless request", function()
       ask("add a retry", { result = false, hang = true })
       notes, opened = {}, 0
       ask("and a timeout", { result = false, hang = true })
-      assert.same({ { "An inline request is already running", vim.log.levels.WARN } }, notes)
+      assert.same({
+        {
+          "An inline request is already running · :FloatingClaudeInline clear cancels it",
+          vim.log.levels.WARN,
+        },
+      }, notes)
       assert.equals(0, opened)
       notes = {}
       ask("and a timeout", nil, nil, nil, "session")
-      assert.same({ { "An inline request is already running", vim.log.levels.WARN } }, notes)
+      assert.same({
+        {
+          "An inline request is already running · :FloatingClaudeInline clear cancels it",
+          vim.log.levels.WARN,
+        },
+      }, notes)
     end)
 
     it("is let go of when the reply is done", function()
@@ -1078,7 +1112,7 @@ describe("inline headless request", function()
       ask("add a retry", { result = false, hang = true })
       inline.claude_exited()
       assert.is_false(free())
-      assert.equals("thinking…", texts()[2])
+      assert.equals("thinking… · :FloatingClaudeInline clear cancels", texts()[2])
     end)
   end)
 
