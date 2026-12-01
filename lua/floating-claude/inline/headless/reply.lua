@@ -111,7 +111,8 @@ function M.parse(text)
     return { kind = "answer", body = text }
   end
 
-  -- What follows the tag on its line, and the line break itself, is not text.
+  -- The blanks after the tag, and the line break that ends its line, are not
+  -- text. Anything else on the tag's line is kept, as the start of the body.
   local body = text:sub(after):gsub("^[ \t]*\r?\n?", "")
   if word == "EDIT" then
     return { kind = "edit", body = unfence(body) }

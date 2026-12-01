@@ -35,6 +35,9 @@ local SAFETY_MS = 1000
 -- as well -- so the whole of a long instruction would never be found in it.
 local MATCH_BYTES = 1500
 
+-- How a request in flight is let go of, for the lines that say it is.
+M.CANCEL = ":FloatingClaudeInline clear cancels"
+
 -- What the caller puts in `note` when it drops a request instead of sending it.
 M.DRAFT = "Claude's prompt has a draft · <CR> to open Claude"
 M.ASKING = "Claude is asking you something · <CR> to open Claude"
@@ -49,6 +52,8 @@ local COULDNT_TELL = "couldn't tell which reply is this one · <CR> to open Clau
 ---@field line2 integer 1-based
 ---@field instruction string
 ---@field mention "at"|"words"|nil defaults to "at"
+---@field cwd string|nil Claude's working directory, which a mention is resolved against;
+---  defaults to Neovim's
 
 ---@class floating_claude.InlineRequest
 ---@field phase "waiting"|"sent"|"running"|"done"|"interrupted"|"failed"|"dropped"
@@ -77,15 +82,17 @@ end
 --- What gets pasted into Claude for a request: the range, then the instruction.
 ---
 --- `mention = "at"` is Claude Code's own `@path#L12-14`, which it reads the
---- lines for before the turn starts. The path is relative to the working
---- directory, as Claude's is. A path with a space in it cannot be mentioned
---- that way (unverified how Claude Code would take it), so it is named in words
---- instead, as `mention = "words"` always does.
+--- lines for before the turn starts. The path is relative to Claude's working
+--- directory (`cwd`), which it resolves a mention against -- not Neovim's,
+--- which :cd or :lcd may have moved since -- and in full for a file outside it.
+--- A path with a space in it cannot be mentioned that way (unverified how
+--- Claude Code would take it), so it is named in words instead, as
+--- `mention = "words"` always does.
 ---@param req floating_claude.InlineRequestOpts
 ---@return string
 function M.prompt(req)
   local first, last = math.min(req.line1, req.line2), math.max(req.line1, req.line2)
-  local path = vim.fn.fnamemodify(req.file, ":.")
+  local path = M.relative(req.file, req.cwd or vim.fn.getcwd())
   -- An escape in the text would end the paste early, and the rest would be
   -- typed into Claude as keys.
   local instruction = req.instruction:gsub("\27", "")
@@ -95,6 +102,22 @@ function M.prompt(req)
   end
   local lines = first == last and ("line " .. first) or ("lines " .. first .. "-" .. last)
   return "In " .. path .. ", " .. lines .. ": " .. instruction
+end
+
+--- `file` as a path under `dir`, or as it is when it is not under it (or is
+--- relative already).
+---@param file string
+---@param dir string
+---@return string
+function M.relative(file, dir)
+  if file:sub(1, 1) ~= "/" then
+    return file
+  end
+  local prefix = dir:gsub("/+$", "") .. "/"
+  if file:sub(1, #prefix) == prefix then
+    return file:sub(#prefix + 1)
+  end
+  return file
 end
 
 ---@param opts floating_claude.InlineRequestOpts
@@ -260,7 +283,7 @@ function M.items(req)
   local out = { "▸ " .. req.asked }
   local phase = req.phase
   if phase == "waiting" then
-    table.insert(out, "waiting for Claude to finish")
+    table.insert(out, "waiting for Claude to finish · " .. M.CANCEL)
   elseif phase == "running" then
     if req.asking then
       table.insert(out, { text = req.asking, ask = true })

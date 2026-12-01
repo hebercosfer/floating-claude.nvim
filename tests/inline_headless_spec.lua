@@ -15,6 +15,11 @@ describe("inline headless reply", function()
       assert.same({ kind = "edit", body = "  foo" }, reply.parse("EDIT \n  foo"))
     end)
 
+    it("keeps what follows the tag on its own line, as the start of the body", function()
+      assert.same({ kind = "edit", body = "foo\nbar" }, reply.parse("EDIT foo\nbar"))
+      assert.same({ kind = "answer", body = "It adds." }, reply.parse("ANSWER It adds."))
+    end)
+
     it("reads ANSWER as an answer, with what follows as its body", function()
       assert.same({ kind = "answer", body = "It adds." }, reply.parse("ANSWER\nIt adds."))
     end)
