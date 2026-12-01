@@ -40,7 +40,7 @@
 1. **A paste that Claude never submits** (vim mode in NORMAL, a slash menu open, a TUI redraw): the request must not hang. Expect `Claude didn't take the prompt` after 5000 ms with no matching `UserPromptSubmit`, and the one-request lock released. Test in Task 4.
 2. **The buffer changes under the inline lines** (lines deleted above, the range itself deleted): the extmark follows or vanishes, and nothing errors. Test in Task 3.
 3. **Claude exits mid-request** (`SessionEnd`, or the job dies): the request ends as `failed`, the layout swap is restored, and the lock is released. Test in Tasks 4 and 6.
-4. **A second diff in the same inline turn** (Claude edits two hunks or two files): each diff is handed to the origin window in turn only if it is for the request's file; other files open as today. Test in Task 6.
+4. **A second diff in the same inline turn** (Claude edits two hunks or two files): each diff is handed to the origin window in turn only if it is for the request's file; other files' diffs take the turn's layout but are never handed over. Test in Task 6.
 5. **The headless process cannot start or exits non-zero** (no `claude` on PATH, auth failure): the inline lines show the first line of stderr and the lock is released. Test in Task 8.
 
 ---

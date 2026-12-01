@@ -81,7 +81,10 @@ describe("inline", function()
       typed("add a retry<CR>")
       local row, items = shown(buf)
       assert.equals(3, row)
-      assert.same({ "▸ add a retry", "thinking…" }, items)
+      assert.same(
+        { "▸ add a retry", "thinking… · :FloatingClaudeInline clear cancels" },
+        items
+      )
       assert.equals(0, #floats())
     end)
 

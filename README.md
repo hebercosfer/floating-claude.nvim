@@ -99,11 +99,13 @@ away from the code the question was about:
 ```
 
 `:w` accepts it and `:ClaudeCodeDiffDeny` rejects it (`<leader>ad` among the
-[default keys](#keys)). To say "no, and do this instead", `<CR>` on the lines
+[default keys](#keys)). The diff is in your own window, so `:q` there closes
+that window, not just the diff. To say "no, and do this instead", `<CR>` on the lines
 opens the float on Claude's own prompt. Once the diff is answered, your window
 has your file back, reloaded, with the cursor where the change landed. A diff for
 another file during the same turn opens where claudecode.nvim puts it, laid out
-unified too, but is never moved into your window.
+unified too (with `inline.diff_layout = false`, in your claudecode.nvim layout
+instead), but is never moved into your window.
 
 ### When Claude is busy
 
@@ -118,7 +120,12 @@ its place.
 
 To tell your draft from a suggestion, the plugin notes — only that it happened,
 never what — when you type or paste into Claude's terminal while Claude runs
-(with inline mode on). It reads the input box off the screen as you do, to see
+(with inline mode on), or claudecode.nvim puts a mention or text there. Not only
+text counts: the arrow keys, `Ctrl-R` and `Tab` fill the input too, from your
+history or the suggestion, so any key you press there does, but `Enter`, `Esc`
+and the way out of terminal mode. Text that got there some other way is taken
+for a suggestion; a request that finds a draft where there is none says so, and
+asking again once the input is empty sends it. It reads the input box off the screen as you do, to see
 that there is a box to type into, and again just before a request goes. What it
 watches, and what it keeps, is under [Privacy and security](#privacy-and-security).
 
@@ -187,7 +194,11 @@ the meantime, and says so.
 With `"stream"` the new lines are written into your buffer as they arrive, whole
 lines at a time, as one undo block: one `u` takes the edit back. The buffer
 cannot be typed into while it is being written, and if something else changes
-it, the edit stops and leaves what it wrote.
+it, the edit stops and leaves what it wrote. A `:w` while it writes counts as a
+change, and stops it too.
+
+Either way, an edit is only made over the lines Claude was sent: if you changed
+them while it was thinking, the lines say so and nothing is written.
 
 One request runs at a time, across both modes. `:FloatingClaudeInline clear`
 cancels a request in flight, and rejects a review that is waiting; so does
@@ -787,17 +798,25 @@ has no tools to read more.
 
 - **Keys typed into Claude's terminal.** While Claude runs, a `vim.on_key`
   callback is called for every key you press in Neovim. It ignores all of them
-  but text typed into the Claude terminal buffer (and a put there from
-  terminal-normal mode), and for those it keeps only that it happened, and when.
-  The key is checked for being text, and dropped.
+  but the keys you press in the Claude terminal buffer in terminal mode (and a
+  put there from terminal-normal mode), and for those it keeps only that one was
+  pressed, and when. The key is looked at only to leave out `Enter`, `Esc`, the
+  mouse, the way out of terminal mode and the plugin's own minimize key, and
+  dropped.
 - **Pastes into it.** `vim.paste` is wrapped for the same reason: a paste into
   the Claude terminal sets the same flag, and goes on exactly as it would have.
   Anything else that wraps `vim.paste` after it is left in place, and passes
   through it.
+- **claudecode.nvim's sends.** Its `send_at_mention` (behind `:ClaudeCodeSend`,
+  `:ClaudeCodeAdd` and `<leader>as`) and its terminal's `send_to_terminal`
+  (behind `:ClaudeCodeSendText`) are wrapped while Claude runs: a call sets the
+  same flag, and goes on exactly as it would have. Both are put back when Claude
+  exits, unless something wrapped them since, which is left in place.
 - **The input box.** Read off the screen when you type into Claude's terminal
-  (only to see that there is a box, not a dialog, to type into) and again as a
-  request is about to go. Only whether it is empty is used; what it holds is
-  dropped.
+  (only to see that there is a box, not a dialog, to type into), as a request is
+  about to go, and every 250 ms while one is in flight (to see whether the box or
+  a dialog is on the screen). Only whether it is there, and empty, is used; what
+  it holds is dropped.
 
 ## Compatibility
 

@@ -383,44 +383,20 @@ describe("inline send", function()
       end)
     end)
 
-    describe("is_text_key", function()
-      it("is a character you could put in a prompt", function()
-        for _, key in ipairs({ "a", "Z", "1", " ", "<", "|", "\\", "é", "日", "?" }) do
-          assert.is_true(send.is_text_key(key), key)
-        end
+    describe("is_typing", function()
+      -- The key, as typed, of a terminal-mode mapping of floating-claude's own.
+      local OWN = "<C-x><C-m>"
+
+      before_each(function()
+        send.watch_typing(buf, { own_keys = { OWN } })
       end)
 
-      it(
-        "is not Esc, Tab, Enter, Backspace, an arrow, a function key, or a control or meta chord",
-        function()
-          local keys = {
-            "\27",
-            "\t",
-            "\r",
-            "\n",
-            "\3",
-            "\127",
-            "\0",
-            "",
-            vim.keycode("<S-Tab>"),
-            vim.keycode("<Up>"),
-            vim.keycode("<Down>"),
-            vim.keycode("<BS>"),
-            vim.keycode("<F5>"),
-            vim.keycode("<M-a>"),
-            vim.keycode("<C-j>"),
-            vim.keycode("<C-c>"),
-          }
-          for _, key in ipairs(keys) do
-            assert.is_false(send.is_text_key(key), vim.inspect(key))
-          end
-        end
-      )
-    end)
+      local function typing(key, pressed, mode, current, prev)
+        return send.is_typing(buf, key, pressed, mode, current or buf, prev)
+      end
 
-    describe("is_typing", function()
-      local function typing(key, typed, mode, current)
-        return send.is_typing(buf, key, typed, mode, current or buf)
+      local function key(k)
+        return vim.keycode(k)
       end
 
       it(
@@ -432,20 +408,66 @@ describe("inline send", function()
         end
       )
 
-      it("is not a key that leaves no draft behind: Esc, Tab, Enter, a chord, an arrow", function()
-        for _, key in ipairs({
-          "\27",
-          "\t",
-          "\r",
-          "\3",
-          vim.keycode("<S-Tab>"),
-          vim.keycode("<Up>"),
-          vim.keycode("<M-a>"),
-          vim.keycode("<BS>"),
-          vim.keycode("<F5>"),
-          "",
+      -- Claude Code builds a draft out of keys that are not text, too: the
+      -- up arrow and Ctrl-R bring back an earlier prompt, Tab and the right
+      -- arrow take its suggestion. So any key that reaches the terminal is
+      -- typing, but for the few below.
+      it("is a key that brings back an earlier prompt: Up, Ctrl-R", function()
+        assert.is_true(typing(key("<Up>"), key("<Up>"), "t"))
+        assert.is_true(typing(key("<C-r>"), key("<C-r>"), "t"))
+      end)
+
+      it("is a key that takes Claude Code's suggestion: Tab, the right arrow", function()
+        assert.is_true(typing(key("<Tab>"), key("<Tab>"), "t"))
+        assert.is_true(typing(key("<Right>"), key("<Right>"), "t"))
+      end)
+
+      it("is any other key: Backspace, a chord, a function key", function()
+        for _, k in ipairs({ "<BS>", "<S-Tab>", "<M-a>", "<C-j>", "<C-c>", "<F5>", "<Down>" }) do
+          assert.is_true(typing(key(k), key(k), "t"), k)
+        end
+      end)
+
+      it("is a key mapped to something else, which may well type into Claude", function()
+        -- <C-q> mapped to x: Neovim hands over the x, and the key as typed.
+        assert.is_true(typing("x", "\17", "t"))
+        -- A mapping that pastes: the first key it makes, and the key typed.
+        assert.is_true(typing("\28", key("<F6>"), "t"))
+      end)
+
+      it("is not Enter, which sends what is in the box, nor Esc", function()
+        assert.is_false(typing("\r", "\r", "t"))
+        assert.is_false(typing("\27", "\27", "t"))
+        -- Nor what a mapping of yours on either of them does.
+        assert.is_false(typing("\28", "\27", "t"))
+      end)
+
+      it("is not a key of floating-claude's own terminal mappings", function()
+        -- The minimize key, mapped to a function: Neovim hands over K_LUA.
+        assert.is_false(typing(key("<Cmd>"), key(OWN), "t"))
+        assert.is_true(typing(key("<Cmd>"), key("<C-x><C-n>"), "t"))
+      end)
+
+      it("is not the keys that leave terminal mode, which never reach the terminal", function()
+        assert.is_false(typing("\28", "\28", "t"))
+        assert.is_false(typing("\14", "\14", "t", buf, "\28"))
+        assert.is_false(typing("\15", "\15", "t", buf, "\28"))
+        -- Ctrl-N or Ctrl-O on their own do reach it.
+        assert.is_true(typing("\14", "\14", "t", buf, "a"))
+        assert.is_true(typing("\15", "\15", "t"))
+      end)
+
+      it("is not the mouse", function()
+        for _, k in ipairs({
+          "<LeftMouse>",
+          "<LeftRelease>",
+          "<LeftDrag>",
+          "<RightMouse>",
+          "<C-LeftMouse>",
+          "<ScrollWheelUp>",
+          "<ScrollWheelDown>",
         }) do
-          assert.is_false(typing(key, key, "t"), vim.fn.keytrans(key))
+          assert.is_false(typing(key(k), key(k), "t"), k)
         end
       end)
 
@@ -472,19 +494,129 @@ describe("inline send", function()
         assert.is_false(typing("y", "y", "nt"))
       end)
 
-      it("is not a key a mapping took, which is not text for Claude", function()
-        -- <C-q> mapped to x: Neovim hands over the x, and the key as typed.
-        assert.is_false(typing("x", "\17", "t"))
-      end)
-
       it("is not a key that was not typed", function()
         assert.is_false(typing("a", "", "t"))
+      end)
+
+      it("forgets the own keys of a watch that is taken down", function()
+        send.unwatch_typing()
+        send.watch_typing(buf)
+        assert.is_true(typing(key("<Cmd>"), key(OWN), "t"))
+      end)
+    end)
+
+    -- claudecode.nvim puts text in Claude's box without a key being pressed:
+    -- an @-mention (:ClaudeCodeSend, :ClaudeCodeAdd, <leader>as, <leader>ab)
+    -- through send_at_mention, and text through its terminal's
+    -- send_to_terminal (:ClaudeCodeSendText! leaves it there unsent).
+    describe("claudecode.nvim's sends", function()
+      local main, term, calls
+
+      before_each(function()
+        calls = {}
+        main = {
+          send_at_mention = function(...)
+            table.insert(calls, { "mention", ... })
+            return true, nil
+          end,
+        }
+        term = {
+          send_to_terminal = function(...)
+            table.insert(calls, { "text", ... })
+            return false
+          end,
+        }
+        package.loaded["claudecode"] = main
+        package.loaded["claudecode.terminal"] = term
+      end)
+
+      after_each(function()
+        send.unwatch_typing()
+        package.loaded["claudecode"] = nil
+        package.loaded["claudecode.terminal"] = nil
+      end)
+
+      it("an @-mention counts as typed, and goes on as it would have", function()
+        send.watch_typing(buf)
+        local ok, err = main.send_at_mention("/x/net.lua", 1, 3, "ClaudeCodeSend")
+        assert.same({ true, nil }, { ok, err })
+        assert.same({ { "mention", "/x/net.lua", 1, 3, "ClaudeCodeSend" } }, calls)
+        assert.is_true(send.typed())
+        assert.is_not_nil(send.typed_at())
+      end)
+
+      it("text sent to the terminal counts as typed, and goes on as it would have", function()
+        send.watch_typing(buf)
+        assert.is_false(term.send_to_terminal("half a thought", { submit = false }))
+        assert.same({ { "text", "half a thought", { submit = false } } }, calls)
+        assert.is_true(send.typed())
+      end)
+
+      it("counts what an @-mention that starts Claude leaves, under the new watch", function()
+        -- Not connected: claudecode.nvim queues the mention and opens the
+        -- terminal, and the watch begins afresh with the new Claude.
+        main.send_at_mention = function()
+          send.watch_typing(other)
+          return true
+        end
+        send.watch_typing(buf)
+        main.send_at_mention("/x/net.lua")
+        assert.is_true(send.typed())
+      end)
+
+      it("counts nothing while nothing is watched", function()
+        send.watch_typing(buf)
+        send.unwatch_typing()
+        main.send_at_mention("/x/net.lua")
+        assert.is_false(send.typed())
+        assert.equals(1, #calls)
+      end)
+
+      it(
+        "are wrapped once however often the watch begins, and put back by unwatch_typing",
+        function()
+          local mention, text = main.send_at_mention, term.send_to_terminal
+          send.watch_typing(buf)
+          local wrapped = main.send_at_mention
+          assert.is_not.equals(mention, wrapped)
+          assert.is_not.equals(text, term.send_to_terminal)
+          send.watch_typing(other)
+          send.watch_typing(buf)
+          assert.equals(wrapped, main.send_at_mention)
+          send.unwatch_typing()
+          assert.equals(mention, main.send_at_mention)
+          assert.equals(text, term.send_to_terminal)
+        end
+      )
+
+      it("leaves a wrapper somebody put on top of ours where it is, and goes quiet", function()
+        send.watch_typing(buf)
+        local ours = main.send_at_mention
+        local theirs = function(...)
+          return ours(...)
+        end
+        main.send_at_mention = theirs
+        send.unwatch_typing()
+        assert.equals(theirs, main.send_at_mention)
+        main.send_at_mention("/x/net.lua")
+        assert.is_false(send.typed())
+        assert.equals(1, #calls)
+      end)
+
+      it("are left alone where claudecode.nvim is not loaded, or names them otherwise", function()
+        package.loaded["claudecode"] = nil
+        package.loaded["claudecode.terminal"] = { send = true }
+        assert.has_no.errors(function()
+          send.watch_typing(buf)
+          send.unwatch_typing()
+        end)
+        assert.same({ send = true }, package.loaded["claudecode.terminal"])
       end)
     end)
 
     describe("with a real terminal", function()
       -- Terminal mode needs the main loop, which a spec runs inside of, so
-      -- this one runs a Neovim of its own and reads what it found.
+      -- this runs a Neovim of its own, once, and each spec reads what it found.
       local function run(script)
         local dir = vim.fn.tempname()
         vim.fn.mkdir(dir, "p")
@@ -503,26 +635,38 @@ describe("inline send", function()
             "-c",
             "luafile " .. file,
           }, { text = true })
-          :wait(20000)
+          :wait(30000)
         assert.equals(0, done.code, done.stderr)
         local lines = vim.fn.readfile(out)
         vim.fn.delete(dir, "rf")
-        return vim.json.decode(table.concat(lines, "\n"))
+        local seen = {}
+        for _, pair in ipairs(vim.json.decode(table.concat(lines, "\n"))) do
+          seen[pair[1]] = pair[2]
+        end
+        return seen
       end
 
-      it("sees what is typed into Claude's terminal, and nothing else", function()
-        local seen = run([[
+      local seen
+      -- What the Neovim of its own saw, for each step: whether something was
+      -- typed into Claude's terminal by it.
+      local function saw(label)
+        seen = seen
+          or run([[
           local send = require("floating-claude.inline.send")
           -- Claude's box is on the screen unless a step says it is not.
           local readable = true
           send.box_readable = function() return readable end
           vim.keymap.set("t", "<C-q>", "x")
           vim.keymap.set("t", "<F5>", function() end)
+          -- A mapping that pastes, as a terminal-mode mapping of yours might.
+          vim.keymap.set("t", "<F6>", [=[<C-\><C-n>"+pi]=])
 
           -- Two terminals; Claude's is the first, and you are in the second.
           vim.cmd("enew")
           local claude = vim.api.nvim_get_current_buf()
           vim.fn.jobstart({ "cat" }, { term = true })
+          -- floating-claude's own minimize key, as terminal.lua maps it.
+          vim.keymap.set("t", "<C-x><C-m>", function() end, { buffer = claude })
           vim.cmd("enew")
           local second = vim.api.nvim_get_current_buf()
           vim.fn.jobstart({ "cat" }, { term = true })
@@ -542,33 +686,39 @@ describe("inline send", function()
             vim.api.nvim_feedkeys(vim.keycode(keys), mode or "t", false)
           end
 
-          send.watch_typing(claude)
+          send.watch_typing(claude, { own_keys = { "<C-x><C-m>" } })
           vim.cmd("startinsert")
 
           local steps = {
             function() note("nothing typed yet"); feed("a") end,
-            function() note("a typed in the other terminal"); send.watch_typing(second); feed("a") end,
-            function() note("a typed in the watched terminal"); feed("<C-q>") end,
-            function() note("a key mapped to another key"); feed("<F5>") end,
-            function() note("a key mapped to a function"); feed("z", "n") end,
-            function() note("a key that was not typed"); feed("a") end,
             function()
-              send.watch_typing(second)
-              note("a watch that begins afresh")
-              feed("a")
+              note("a typed in the other terminal")
+              vim.api.nvim_set_current_buf(claude)
+              vim.cmd("startinsert")
             end,
-            function() note("typed again, under the new watch") end,
-            function() vim.api.nvim_paste("pasted text", false, -1) end,
-            function() note("a paste into the watched terminal"); feed("<C-\\><C-n>") end,
-            function() send.reset_typed(); vim.fn.setreg('"', "put"); feed("j") end,
-            function() note("a motion in terminal-normal mode"); feed("p") end,
+            function() send.reset_typed(); feed("a") end,
+            function() note("a typed in the watched terminal"); feed("<Up>") end,
+            function() note("the up arrow"); feed("<C-r>") end,
+            function() note("Ctrl-R"); feed("<Tab>") end,
+            function() note("Tab"); feed("<Right>") end,
+            function() note("the right arrow"); feed("<C-q>") end,
+            function() note("a key mapped to another key"); feed("<F5>") end,
+            function() note("a key mapped to a function"); feed("<C-x><C-m>") end,
+            function() note("floating-claude's own key"); feed("<CR>") end,
+            function() note("Enter"); feed("z", "n") end,
+            function() note("a key that was not typed"); feed("<F6>") end,
+            function() note("a mapping that pastes"); vim.cmd("startinsert") end,
+            function() send.reset_typed(); feed("<C-\\><C-n>") end,
+            function() note("Ctrl-\\ Ctrl-N, out of terminal mode"); feed("j") end,
+            function() note("a motion in terminal-normal mode"); vim.fn.setreg('"', "put"); feed("p") end,
             function() note("p in terminal-normal mode"); feed("P") end,
             function() note("P in terminal-normal mode"); feed("i") end,
-            function() feed("<Esc>") end,
-            function() note("Esc"); feed("<Tab>") end,
-            function() note("Tab"); readable = false; feed("a") end,
-            function() note("a text key with no box on the screen"); readable = true; feed("a") end,
-            function() note("a text key with the box on the screen") end,
+            function() send.reset_typed(); feed("<Esc>") end,
+            function() note("Esc") end,
+            function() vim.api.nvim_paste("pasted text", false, -1) end,
+            function() note("a paste into the watched terminal"); readable = false; feed("a") end,
+            function() note("a key with no box on the screen"); readable = true; feed("a") end,
+            function() note("a key with the box on the screen") end,
           }
           local at = 0
           local function step()
@@ -585,24 +735,80 @@ describe("inline send", function()
           end
           vim.defer_fn(step, 300)
         ]])
-        assert.same({
-          { "nothing typed yet", false },
-          { "a typed in the other terminal", false },
-          { "a typed in the watched terminal", true },
-          { "a key mapped to another key", false },
-          { "a key mapped to a function", false },
-          { "a key that was not typed", false },
-          { "a watch that begins afresh", false },
-          { "typed again, under the new watch", true },
-          { "a paste into the watched terminal", true },
-          { "a motion in terminal-normal mode", false },
-          { "p in terminal-normal mode", true },
-          { "P in terminal-normal mode", true },
-          { "Esc", false },
-          { "Tab", false },
-          { "a text key with no box on the screen", false },
-          { "a text key with the box on the screen", true },
-        }, seen)
+        assert.is_not_nil(seen[label], "no step " .. label)
+        return seen[label]
+      end
+
+      it("sees nothing typed before anything is", function()
+        assert.is_false(saw("nothing typed yet"))
+      end)
+
+      it("does not see a key typed in another terminal", function()
+        assert.is_false(saw("a typed in the other terminal"))
+      end)
+
+      it("sees a text key", function()
+        assert.is_true(saw("a typed in the watched terminal"))
+      end)
+
+      it("sees the up arrow, which brings back an earlier prompt", function()
+        assert.is_true(saw("the up arrow"))
+      end)
+
+      it("sees Ctrl-R, which searches the earlier prompts", function()
+        assert.is_true(saw("Ctrl-R"))
+      end)
+
+      it("sees Tab, which takes Claude Code's suggestion", function()
+        assert.is_true(saw("Tab"))
+      end)
+
+      it("sees the right arrow, which takes it too", function()
+        assert.is_true(saw("the right arrow"))
+      end)
+
+      it("sees a key mapped to another key", function()
+        assert.is_true(saw("a key mapped to another key"))
+      end)
+
+      it("sees a key mapped to a function of yours", function()
+        assert.is_true(saw("a key mapped to a function"))
+      end)
+
+      it("sees a mapping that pastes", function()
+        assert.is_true(saw("a mapping that pastes"))
+      end)
+
+      it("does not see floating-claude's own key", function()
+        assert.is_false(saw("floating-claude's own key"))
+      end)
+
+      it("does not see Enter, nor Esc", function()
+        assert.is_false(saw("Enter"))
+        assert.is_false(saw("Esc"))
+      end)
+
+      it("does not see a key that was not typed", function()
+        assert.is_false(saw("a key that was not typed"))
+      end)
+
+      it("does not see the way out of terminal mode", function()
+        assert.is_false(saw("Ctrl-\\ Ctrl-N, out of terminal mode"))
+      end)
+
+      it("sees a put in terminal-normal mode, and nothing else there", function()
+        assert.is_false(saw("a motion in terminal-normal mode"))
+        assert.is_true(saw("p in terminal-normal mode"))
+        assert.is_true(saw("P in terminal-normal mode"))
+      end)
+
+      it("sees a paste", function()
+        assert.is_true(saw("a paste into the watched terminal"))
+      end)
+
+      it("sees a key only while the box is on the screen", function()
+        assert.is_false(saw("a key with no box on the screen"))
+        assert.is_true(saw("a key with the box on the screen"))
       end)
     end)
   end)

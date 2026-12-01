@@ -182,7 +182,12 @@ describe("inline session mode", function()
       assert.equals(1, #pasted)
       notes, opened = {}, 0
       ask("and a timeout")
-      assert.same({ { "An inline request is already running", vim.log.levels.WARN } }, notes)
+      assert.same({
+        {
+          "An inline request is already running · :FloatingClaudeInline clear cancels it",
+          vim.log.levels.WARN,
+        },
+      }, notes)
       assert.equals(0, opened)
       assert.equals(1, #pasted)
     end)
@@ -261,7 +266,10 @@ describe("inline session mode", function()
       state.buf = -1
       ask("add a retry", 2, 4, "headless")
       assert.same({}, notes)
-      assert.same({ "▸ add a retry", "thinking…" }, texts(buf))
+      assert.same(
+        { "▸ add a retry", "thinking… · :FloatingClaudeInline clear cancels" },
+        texts(buf)
+      )
     end)
   end)
 
@@ -274,6 +282,43 @@ describe("inline session mode", function()
       assert.same({}, notes)
     end)
 
+    describe("the path in the mention", function()
+      -- `elsewhere` is made here: a directory the runner has, unlike
+      -- stdpath("cache"), which a fresh CI machine does not.
+      local dir, elsewhere
+
+      before_each(function()
+        dir = vim.fn.fnamemodify(file, ":h")
+        elsewhere = vim.fn.tempname()
+        vim.fn.mkdir(elsewhere, "p")
+      end)
+
+      after_each(function()
+        state.cwd = nil
+        vim.cmd("silent! lcd " .. vim.fn.fnameescape(vim.fn.getcwd(-1, -1)))
+      end)
+
+      it("is relative to the directory Claude was started in", function()
+        state.cwd = dir
+        ask("add a retry")
+        assert.equals("@net.lua#L2-4 add a retry", prompt_of())
+      end)
+
+      it("is so whatever :lcd has made Neovim's", function()
+        state.cwd = dir
+        vim.cmd("lcd " .. vim.fn.fnameescape(elsewhere))
+        ask("add a retry")
+        assert.equals("@net.lua#L2-4 add a retry", prompt_of())
+      end)
+
+      it("is the full path when the file is outside Claude's directory", function()
+        state.cwd = elsewhere
+        vim.cmd("lcd " .. vim.fn.fnameescape(dir))
+        ask("add a retry")
+        assert.equals("@" .. file .. "#L2-4 add a retry", prompt_of())
+      end)
+    end)
+
     it("writes the buffer first, for Claude reads the file", function()
       vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "TWO" })
       assert.is_true(vim.bo[buf].modified)
@@ -281,6 +326,25 @@ describe("inline session mode", function()
       assert.is_false(vim.bo[buf].modified)
       assert.same({ "one", "TWO", "three", "four", "five" }, vim.fn.readfile(file))
       assert.equals(1, #pasted)
+    end)
+
+    it("asks about the lines where saving has left them: a formatter may move them", function()
+      vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "TWO" })
+      local group = vim.api.nvim_create_augroup("SpecFormatOnSave", { clear = true })
+      vim.api.nvim_create_autocmd("BufWritePre", {
+        group = group,
+        buffer = buf,
+        callback = function()
+          vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "-- a header the formatter adds" })
+        end,
+      })
+      ask("add a retry")
+      vim.api.nvim_del_augroup_by_id(group)
+      assert.equals("#L3-5 add a retry", prompt_of():match("#.*$"))
+      local row, items = shown(buf)
+      assert.equals(4, row)
+      assert.same({ "▸ add a retry" }, items)
+      assert.same({ 2, 4 }, { lines.range(buf) })
     end)
 
     it("shows the instruction under the range, from the last row of it", function()
@@ -428,12 +492,15 @@ describe("inline session mode", function()
     end)
   end)
 
-  describe("waiting for Claude to finish", function()
+  describe("waiting for Claude to finish · :FloatingClaudeInline clear cancels", function()
     it("holds a request while Claude works, and sends it after the Stop", function()
       turn_ahead()
       ask("add a retry")
       assert.equals(0, #pasted)
-      assert.same({ "▸ add a retry", "waiting for Claude to finish" }, texts(buf))
+      assert.same(
+        { "▸ add a retry", "waiting for Claude to finish · :FloatingClaudeInline clear cancels" },
+        texts(buf)
+      )
       assert.is_true(session.inline_active())
 
       session.inject({ event = "PreToolUse", at = clock, tool_name = "Read", tool_input = {} })
@@ -476,7 +543,10 @@ describe("inline session mode", function()
       ask("add a retry")
       permission()
       assert.equals(0, #pasted)
-      assert.same({ "▸ add a retry", "waiting for Claude to finish" }, texts(buf))
+      assert.same(
+        { "▸ add a retry", "waiting for Claude to finish · :FloatingClaudeInline clear cancels" },
+        texts(buf)
+      )
       session.inject({ event = "PostToolUse", at = clock, tool_name = "Bash", tool_input = {} })
       session.inject({ event = "Stop", at = clock, message = "Done ahead." })
       assert.equals(1, #pasted)
@@ -529,7 +599,10 @@ describe("inline session mode", function()
       working = true
       ask("add a retry")
       assert.equals(0, #pasted)
-      assert.same({ "▸ add a retry", "waiting for Claude to finish" }, texts(buf))
+      assert.same(
+        { "▸ add a retry", "waiting for Claude to finish · :FloatingClaudeInline clear cancels" },
+        texts(buf)
+      )
       assert.is_true(session.inline_active())
     end)
 
@@ -550,7 +623,10 @@ describe("inline session mode", function()
       ask("add a retry")
       session.inject({ event = "Stop", at = clock, message = "Done ahead." })
       assert.equals(0, #pasted)
-      assert.same({ "▸ add a retry", "waiting for Claude to finish" }, texts(buf))
+      assert.same(
+        { "▸ add a retry", "waiting for Claude to finish · :FloatingClaudeInline clear cancels" },
+        texts(buf)
+      )
       working = false
       assert.is_true(vim.wait(2000, function()
         return #pasted == 1
@@ -917,7 +993,10 @@ describe("inline session mode", function()
   describe("headless", function()
     it("is not session mode's to send: a process of its own, no session place", function()
       ask("add a retry", 2, 4, "headless")
-      assert.same({ "▸ add a retry", "thinking…" }, texts(buf))
+      assert.same(
+        { "▸ add a retry", "thinking… · :FloatingClaudeInline clear cancels" },
+        texts(buf)
+      )
       assert.equals(1, started)
       assert.equals(0, #pasted)
       assert.is_false(session.inline_active())

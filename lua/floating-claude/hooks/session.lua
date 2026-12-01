@@ -302,9 +302,22 @@ function M.inject(rec)
   act(effect)
   -- After act(): a record that ends an inline request must still be acted on
   -- as one of its turn. A copy, since a listener may stop listening, or a
-  -- session start, as it hears.
-  for _, fn in ipairs(vim.tbl_values(record_fns)) do
-    fn(rec)
+  -- session start, as it hears. One that fails is said, and keeps neither the
+  -- others nor whoever injected the record from going on.
+  for name, fn in pairs(vim.tbl_extend("force", {}, record_fns)) do
+    local ok, err = pcall(fn, rec)
+    if not ok then
+      vim.schedule(function()
+        vim.notify(
+          ("floating-claude: the %s listener failed on %s: %s"):format(
+            name,
+            tostring(rec.event),
+            tostring(err)
+          ),
+          vim.log.levels.ERROR
+        )
+      end)
+    end
   end
 end
 
