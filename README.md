@@ -70,8 +70,9 @@ code as a few dim lines:
 
 Your request is typed into the Claude the float is already running, so it joins
 that conversation — its context, tools, permissions and history — and shows in
-the float's transcript as if you had typed it there. That is the difference from
-a plugin that starts a `claude -p` of its own for each question. The lines are
+the float's transcript as if you had typed it there. That is session mode, the
+default; [headless mode](#headless-mode) starts a `claude -p` of its own for each
+question instead. The lines are
 virtual text, never in your file or its undo history, and they move with the
 code as lines above them come and go. They show what you asked, the tool Claude
 is running and the latest of what it says, up to `inline.lines` of them; when
@@ -133,9 +134,71 @@ every diff is, minimizing the float while it is open and bringing it back after:
 another file's, or the request's own when it opens in a tab (`diff_in_window =
 false`, or a claudecode.nvim without the unified layout).
 
+### Headless mode
+
+`inline.mode = "headless"` sends the request to a `claude -p` of its own instead
+of the Claude the float is running. The input and the lines under the code are
+the same; what changes is where the request goes and how an edit lands. It
+needs neither Claude in the float, nor hooks, nor claudecode.nvim.
+`:FloatingClaudeInline headless` and `:FloatingClaudeInline session` run one
+request the other way, whatever `inline.mode` says (with a range, or on the
+cursor line).
+
+Each request is a fresh process with no memory of the last: continuity is what
+session mode is for. It is sent the file name and filetype, the lines you
+selected, `inline.headless.context_lines` lines either side of them, and the
+diagnostics in your selection, from the buffer as it is — saved or not. It runs
+with no tools and none of your settings, hooks, slash commands or MCP servers,
+so it only sees the code it is sent: it cannot read another file, run anything
+or touch your file, and nothing it does waits on an approval.
+
+Claude answers or edits, and the lines say which as it writes. An **answer**
+shows its latest paragraph, and `<CR>` on the lines opens the whole of it in a
+float that `q` closes:
+
+```
+ 12 │ local function fetch(url)
+ 13 │   return http.get(url)
+ 14 │ end
+    ┊ ▸ what does this return?
+    ┊ Claude: The body of the response, or an error if the request fails.
+```
+
+An **edit** lands the way `inline.headless.apply` says. With `"review"`, the
+default, nothing in your file changes while Claude writes: the old lines are
+struck through and the new ones stream in below them, in green, as virtual
+lines. `<leader>aa` accepts them, as one undo block, and `<leader>ad` rejects
+them. Those are claudecode.nvim's own accept and deny keys, so both modes review
+alike, set in your buffer for as long as the review waits (a mapping of yours on
+either key comes back after). Accept refuses to write over lines you changed in
+the meantime, and says so.
+
+```
+ 12 │ local function fetch(url)      ← struck through
+ 13 │   return http.get(url)         ←
+ 14 │ end                            ←
+    ┊ ▸ add a retry with backoff
+    ┊ accept <leader>aa · reject <leader>ad
+      local function fetch(url)      ← added
+        for attempt = 1, 3 do        ←
+        …
+```
+
+With `"stream"` the new lines are written into your buffer as they arrive, whole
+lines at a time, as one undo block: one `u` takes the edit back. The buffer
+cannot be typed into while it is being written, and if something else changes
+it, the edit stops and leaves what it wrote.
+
+One request runs at a time, across both modes. `:FloatingClaudeInline clear`
+cancels a request in flight, and rejects a review that is waiting; so does
+starting another request in the same buffer, and quitting Neovim stops the
+process.
+
 ### What it needs
 
-Two things beyond the plugin's own [requirements](#requirements):
+Session mode needs two things beyond the plugin's own
+[requirements](#requirements). [Headless mode](#headless-mode) needs neither,
+only the `claude` command (`inline.headless.cmd`) on your path:
 
 - **Claude's hooks.** That takes a Claude Code new enough to be heard through
   them, which the [Requirements](#requirements) give, and `hooks.enabled` on. A
@@ -148,7 +211,9 @@ Two things beyond the plugin's own [requirements](#requirements):
   does.
 
 `:checkhealth floating-claude` has an "inline mode" section that says which of
-these you have, what you lose without one, and whether the key is mapped.
+these you have, what you lose without one — and, with `inline.mode = "headless"`,
+that it is the command that matters and the other two are information — and
+whether the key is mapped.
 
 ### Options
 
@@ -156,7 +221,11 @@ these you have, what you lose without one, and whether the key is mapped.
 inline = {
   -- false turns inline mode off: no key, and the command does nothing.
   enabled = true,
-  -- What a request does while Claude is busy. "wait": hold it until Claude's
+  -- Where a request goes. "session": typed into the Claude the float is
+  -- running. "headless": a `claude -p` of its own. `:FloatingClaudeInline
+  -- session|headless` runs one request the other way.
+  mode = "session",
+  -- What a session request does while Claude is busy. "wait": hold it until Claude's
   -- turn ends, and drop it rather than touch a draft you left in Claude's input
   -- or answer a question Claude is asking. "send": send at once and let Claude
   -- Code queue it -- though still not over a draft you left in Claude's input,
@@ -172,6 +241,19 @@ inline = {
   -- Show that diff in the window you asked from, and give your file back once
   -- it is resolved. false opens it in a tab, as other diffs do.
   diff_in_window = true,
+  -- What `mode = "headless"` runs.
+  headless = {
+    -- The command, as a list; arguments are added after it.
+    cmd = { "claude" },
+    -- The model to ask for: a name, or false for the CLI's default.
+    model = false,
+    -- How an edit lands. "review": nothing in the file changes until you
+    -- accept what shows under the code. "stream": written in as it arrives,
+    -- in one undo block.
+    apply = "review",
+    -- Lines of the file sent either side of the selection.
+    context_lines = 40,
+  },
 },
 keymaps = {
   -- Normal and visual mode, set globally: on the cursor line, or the selected
@@ -182,7 +264,8 @@ keymaps = {
 ```
 
 `:FloatingClaudeInline` does what the key does, on its range or the cursor
-line.
+line; `:FloatingClaudeInline headless` and `:FloatingClaudeInline session` pick
+the mode for that one request.
 
 [float-claude.nvim](https://github.com/kova1max/float-claude.nvim) maps the same
 `<leader>ai` by default. The two overlap, so nothing here arbitrates: if you
@@ -411,11 +494,18 @@ require("floating-claude").setup({
   -- option does.
   inline = {
     enabled = true,
+    mode = "session",        -- or "headless": what <leader>ai does
     when_busy = "wait",      -- or "send"
     lines = 3,
     max_input_height = 6,
     diff_layout = "unified", -- or false
     diff_in_window = true,
+    headless = {
+      cmd = { "claude" },
+      model = false,         -- false: the CLI's default
+      apply = "review",      -- or "stream"
+      context_lines = 40,
+    },
   },
   auto = {
     minimize_on_diff = true,   -- minimize when an edit-approval diff opens
@@ -466,7 +556,10 @@ attributes inside libvterm's screen state rather than in the buffer, so the
 scraped text arrives plain and there is nothing to copy. These groups are all
 `default` links, so a colourscheme that defines them wins, and your own
 `:highlight` wins over both. The last two paint the lines of
-[inline mode](#inline-mode) rather than the notification.
+[inline mode](#inline-mode) rather than the notification. A headless review
+paints with claudecode.nvim's own `ClaudeCodeInlineDiffAdd` and
+`ClaudeCodeInlineDiffDelete`, which this plugin defines the same way, as
+defaults, for when claudecode.nvim has not.
 
 | Group                   | Links to         | Paints                                  |
 | ----------------------- | ---------------- | --------------------------------------- |
@@ -496,7 +589,7 @@ vim.api.nvim_set_hl(0, "FloatingClaudeDetail", { link = "LineNr" })
 | `:FloatingClaudeToggle`        | `require("floating-claude").toggle_mini()`  | Flip between the two                     |
 | `:FloatingClaudeHide`          | `require("floating-claude").hide()`         | Take both off the screen (`<leader>aq`)  |
 | `:FloatingClaudeEvents`        | `require("floating-claude").events()`       | Show what the plugin heard from Claude (`<leader>ae`) |
-| `:FloatingClaudeInline [clear]` | —                                          | Ask Claude about the range, or the cursor line, as [inline mode](#inline-mode) does (`<leader>ai`); `clear` takes its lines down |
+| `:FloatingClaudeInline [session\|headless\|clear]` | —                         | Ask Claude about the range, or the cursor line, as [inline mode](#inline-mode) does (`<leader>ai`), in `session` or [`headless`](#headless-mode) mode for this one request; `clear` takes its lines down, and cancels the request |
 | `:FloatingClaudeDemo [auto]`   | `require("floating-claude").demo(opts)`     | Run the [guided tour](#see-it-move)      |
 | `:FloatingClaudeDemo stop`     | `require("floating-claude").demo_stop()`    | End the tour early                       |
 
@@ -686,6 +779,12 @@ that a request is never sent over your text. Nothing it sees is stored or sent
 anywhere, and `inline.enabled = false` turns it all off, from the next time
 Claude starts.
 
+A [headless](#headless-mode) request goes to Claude, as any question does, and
+carries what it needs to answer: the file name, your selected lines, the lines
+around them and the diagnostics in them, from the buffer as it is. Nothing else
+of your files, and nothing of your settings, goes with it; the process it runs
+has no tools to read more.
+
 - **Keys typed into Claude's terminal.** While Claude runs, a `vim.on_key`
   callback is called for every key you press in Neovim. It ignores all of them
   but text typed into the Claude terminal buffer (and a put there from
@@ -724,8 +823,8 @@ Hearing Claude through its hooks needs Claude Code 2.1.301 or newer — the firs
 verified to post the events the listener reads. An older CLI is read off the
 screen, as above.
 
-[Inline mode](#inline-mode) needs those hooks, and for its diff in your window a
-claudecode.nvim whose config accepts `layout = "unified"`, whose unified layout
+[Inline mode](#inline-mode) in session mode needs those hooks, and for its diff in
+your window a claudecode.nvim whose config accepts `layout = "unified"`, whose unified layout
 loads, and that still exports the table of diffs open right now
 (`compat.unified_diff()` checks all three). The last is an internal: claudecode.nvim
 has no event for an answered diff, so for the diff it hands to your window the
@@ -733,6 +832,7 @@ plugin wraps that diff's callback, to give your window its file back before
 claudecode.nvim's cleanup closes it. With
 a claudecode.nvim that fails the check the request still goes, and the edit
 opens as any other does: in claudecode.nvim's own layout, in a new tab.
+[Headless mode](#headless-mode) needs neither, only a `claude` it can run.
 
 A mismatch is a warning, never a hard failure: the float still works, the
 automatic minimize/restore is what degrades. To freeze the tested pair instead
@@ -840,7 +940,7 @@ does not fail the run.
 | `terminal.lua`      | The big float, the job, minimize/restore                        |
 | `notification.lua`  | The corner notification window                                  |
 | `hooks/`            | Hearing Claude: the listener thread, its wire format, the session |
-| `inline/`           | Inline mode: the input, the lines under your code, the request, the diff in your window |
+| `inline/`           | Inline mode: the input, the lines under your code, the request, the diff in your window, and `headless/`, a `claude -p` of its own |
 | `attention.lua`     | What brings Claude back, and when                               |
 | `watcher.lua`       | Diffs, and the poll loop when reading the screen                |
 | `parser.lua`        | Reading Claude's screen: the status line, and the fallback      |

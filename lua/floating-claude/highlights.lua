@@ -29,9 +29,20 @@ local GROUPS = {
   FloatingClaudeInlineAsk = "Question", -- the one where Claude is asking you something
 }
 
+-- What a headless inline edit's review paints with. They are claudecode.nvim's own
+-- groups, so a colourscheme that styles those styles this too, and these are the same
+-- colours it defines when it is absent: a plugin that is not there to define them.
+local DIFF_GROUPS = {
+  ClaudeCodeInlineDiffAdd = { bg = "#2a4a2a" },
+  ClaudeCodeInlineDiffDelete = { bg = "#4a2a2a", strikethrough = true },
+}
+
 local function define()
   for group, link in pairs(GROUPS) do
     vim.api.nvim_set_hl(0, group, { link = link, default = true })
+  end
+  for group, attrs in pairs(DIFF_GROUPS) do
+    vim.api.nvim_set_hl(0, group, vim.tbl_extend("force", attrs, { default = true }))
   end
 end
 
