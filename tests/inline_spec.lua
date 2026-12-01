@@ -1,13 +1,16 @@
 -- The inline entry: the key and the command that start a request, and what
--- they do with the range. Headless dispatch is not built yet -- a submitted
--- instruction is only shown back -- so these specs run as headless and cover the
--- shared front: the range, the input, the lines, the key and the command.
--- Session mode, which is built, is in inline_session_spec.lua.
+-- they do with the range. A submitted instruction goes to a headless request,
+-- whose process is stood in for by a stub that never answers, so these specs
+-- cover the shared front: the range, the input, the lines, the key and the
+-- command. Session mode is in inline_session_spec.lua, and headless mode's
+-- process, edits and answers are in inline_headless_spec.lua and
+-- inline_apply_spec.lua.
 
 local config = require("floating-claude.config")
 local inline = require("floating-claude.inline")
 local keymaps = require("floating-claude.keymaps")
 local lines = require("floating-claude.inline.lines")
+local process = require("floating-claude.inline.headless.process")
 
 local function keys(text)
   vim.api.nvim_feedkeys(vim.keycode(text), "x", false)
@@ -39,10 +42,14 @@ local function shown(buf)
 end
 
 describe("inline", function()
-  local buf, origin
+  local buf, origin, start
 
   before_each(function()
     config.setup({})
+    start = process.start
+    process.start = function()
+      return { stop = function() end }
+    end
     buf = vim.api.nvim_create_buf(false, true)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two", "three", "four", "five" })
     vim.api.nvim_set_current_buf(buf)
@@ -50,11 +57,12 @@ describe("inline", function()
   end)
 
   after_each(function()
+    process.start = start
     vim.cmd("stopinsert")
     for _, win in ipairs(floats()) do
       pcall(vim.api.nvim_win_close, win, true)
     end
-    pcall(lines.clear, buf)
+    pcall(inline.clear, buf)
     vim.api.nvim_set_current_win(origin)
     vim.api.nvim_buf_delete(buf, { force = true })
     config.setup({})
@@ -73,7 +81,7 @@ describe("inline", function()
       typed("add a retry<CR>")
       local row, items = shown(buf)
       assert.equals(3, row)
-      assert.same({ "▸ add a retry" }, items)
+      assert.same({ "▸ add a retry", "thinking…" }, items)
       assert.equals(0, #floats())
     end)
 

@@ -9,6 +9,7 @@ local inline = require("floating-claude.inline")
 local input = require("floating-claude.inline.input")
 local lines = require("floating-claude.inline.lines")
 local parser = require("floating-claude.parser")
+local process = require("floating-claude.inline.headless.process")
 local record = require("floating-claude.hooks.record")
 local request = require("floating-claude.inline.request")
 local send = require("floating-claude.inline.send")
@@ -38,7 +39,7 @@ end
 
 describe("inline session mode", function()
   local file, buf, claude
-  local pasted, notes, opened, submit_text, restored
+  local pasted, notes, opened, submit_text, restored, started
   local clock, ticks, working, box
   local saved = {}
 
@@ -120,6 +121,12 @@ describe("inline session mode", function()
     submit_text, clock, ticks, working, box = nil, 1000, 0, false, ""
     stub(send, "paste", function(job, text)
       table.insert(pasted, { job, text })
+    end)
+    started = 0
+    -- A headless request is a process; these specs are about sessions.
+    stub(process, "start", function()
+      started = started + 1
+      return { stop = function() end }
     end)
     stub(input, "open", function(opts)
       opened = opened + 1
@@ -254,7 +261,7 @@ describe("inline session mode", function()
       state.buf = -1
       ask("add a retry", 2, 4, "headless")
       assert.same({}, notes)
-      assert.same({ "▸ add a retry" }, texts(buf))
+      assert.same({ "▸ add a retry", "thinking…" }, texts(buf))
     end)
   end)
 
@@ -908,9 +915,10 @@ describe("inline session mode", function()
   end)
 
   describe("headless", function()
-    it("is not session mode's to send: it shows the instruction, and takes no place", function()
+    it("is not session mode's to send: a process of its own, no session place", function()
       ask("add a retry", 2, 4, "headless")
-      assert.same({ "▸ add a retry" }, texts(buf))
+      assert.same({ "▸ add a retry", "thinking…" }, texts(buf))
+      assert.equals(1, started)
       assert.equals(0, #pasted)
       assert.is_false(session.inline_active())
     end)
