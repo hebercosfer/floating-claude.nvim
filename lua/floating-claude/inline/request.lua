@@ -30,10 +30,17 @@ local SENT_MS = 5000
 -- the session's safety net (hooks/session.lua): Esc fires no hook.
 local SAFETY_MS = 1000
 -- How much of the instruction a submitted prompt is matched on. A prompt comes
--- through the listener cut to TEXT_CAP bytes, and has the mention in front of
--- the instruction -- and, when Claude Code collapses a long paste, a wrapper
--- as well -- so the whole of a long instruction would never be found in it.
+-- through the listener cut to TEXT_CAP bytes, and has the mention and FRAME in
+-- front of the instruction -- and, when Claude Code collapses a long paste, a
+-- wrapper as well -- so the whole of a long instruction would never be found in it.
 local MATCH_BYTES = 1500
+
+-- What goes between the range and the instruction. In a session already about
+-- something else, a bare instruction is read as more of that conversation; this
+-- says the request is about those lines, and what to do with them. One line, so
+-- it never makes a paste long enough for Claude Code to collapse.
+M.FRAME = "Inline request from my editor about those lines: edit them if the instruction"
+  .. " asks for a change, otherwise just answer briefly. Instruction: "
 
 -- How a request in flight is let go of, for the lines that say it is.
 M.CANCEL = ":FloatingClaudeInline clear cancels"
@@ -57,6 +64,7 @@ local COULDNT_TELL = "couldn't tell which reply is this one · <CR> to open Clau
 
 ---@class floating_claude.InlineRequest
 ---@field phase "waiting"|"sent"|"running"|"done"|"interrupted"|"failed"|"dropped"
+---@field starting boolean|nil Waiting for Claude to draw its input box, not for its turn to end.
 ---@field prompt string The text that gets pasted.
 ---@field asked string The instruction, whitespace-normalised.
 ---@field activity string|nil The tool Claude is running.
@@ -79,7 +87,8 @@ local function normalise(s)
   return vim.trim((s:gsub("%s+", " ")))
 end
 
---- What gets pasted into Claude for a request: the range, then the instruction.
+--- What gets pasted into Claude for a request: the range, FRAME, then the
+--- instruction, verbatim -- it is what the submitted prompt is known by.
 ---
 --- `mention = "at"` is Claude Code's own `@path#L12-14`, which it reads the
 --- lines for before the turn starts. The path is relative to Claude's working
@@ -98,10 +107,10 @@ function M.prompt(req)
   local instruction = req.instruction:gsub("\27", "")
   if (req.mention or "at") == "at" and not path:find("%s") then
     local lines = first == last and ("L" .. first) or ("L" .. first .. "-" .. last)
-    return "@" .. path .. "#" .. lines .. " " .. instruction
+    return "@" .. path .. "#" .. lines .. " " .. M.FRAME .. instruction
   end
   local lines = first == last and ("line " .. first) or ("lines " .. first .. "-" .. last)
-  return "In " .. path .. ", " .. lines .. ": " .. instruction
+  return "See " .. path .. ", " .. lines .. ". " .. M.FRAME .. instruction
 end
 
 --- `file` as a path under `dir`, or as it is when it is not under it (or is
@@ -283,7 +292,10 @@ function M.items(req)
   local out = { "▸ " .. req.asked }
   local phase = req.phase
   if phase == "waiting" then
-    table.insert(out, "waiting for Claude to finish · " .. M.CANCEL)
+    table.insert(
+      out,
+      ("waiting for Claude to %s · "):format(req.starting and "start" or "finish") .. M.CANCEL
+    )
   elseif phase == "running" then
     if req.asking then
       table.insert(out, { text = req.asking, ask = true })

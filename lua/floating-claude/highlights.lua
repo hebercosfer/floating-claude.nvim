@@ -25,7 +25,8 @@ local GROUPS = {
   FloatingClaudePrompt = "Comment", -- the echo of what you typed
   FloatingClaudeMore = "Comment", -- the … marking what did not fit
   FloatingClaudeError = "DiagnosticError", -- a turn that failed (rate limit, API error)
-  FloatingClaudeInline = "Comment", -- the inline lines under your code
+  -- The inline lines under your code: not Comment, which they would blend into.
+  FloatingClaudeInline = "DiagnosticVirtualTextInfo",
   FloatingClaudeInlineAsk = "Question", -- the one where Claude is asking you something
 }
 

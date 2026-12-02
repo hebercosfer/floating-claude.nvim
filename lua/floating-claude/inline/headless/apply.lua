@@ -217,6 +217,13 @@ local function map_keys(st, review)
   end
 end
 
+--- Whether a review in `buf` is waiting for you to accept or reject it.
+---@param buf integer
+---@return boolean
+function M.waiting(buf)
+  return pending[buf] ~= nil
+end
+
 --- Take down the review a buffer has, if it has one: as a reject.
 ---@param buf integer
 function M.clear(buf)
