@@ -15,6 +15,10 @@
 --
 -- The extmark moves with the code, so a caller that renders again as the
 -- request goes on gives no row and keeps the lines where the edits left them.
+--
+-- The lines go once nothing is left for them to show -- the caller says when,
+-- with release() -- after `inline.linger_ms`, or at once at your first change to
+-- the buffer from then on; hold() says something is again.
 
 local config = require("floating-claude.config")
 local highlights = require("floating-claude.highlights")
@@ -32,17 +36,52 @@ local ENTER = vim.keycode("<CR>")
 ---@field on_enter fun()|nil
 ---@field mapped boolean whether our <CR> is in the buffer
 ---@field prev table|nil the <CR> mapping we covered, as maparg() describes it
+---@field fade uv.uv_timer_t|nil released: the clock that takes the lines down
+---@field group integer|nil released: the autocmds that take them down at a change
+---@field tick integer|nil released: the buffer's changedtick as of the release
 
 ---@type table<integer, floating_claude.InlineShown>
 local shown = {}
 
+-- Undo release(): the clock stopped, the autocmds gone.
+---@param st floating_claude.InlineShown
+local function stop_fading(st)
+  if st.fade then
+    st.fade:stop()
+    if not st.fade:is_closing() then
+      st.fade:close()
+    end
+    st.fade = nil
+  end
+  if st.group then
+    pcall(vim.api.nvim_del_augroup_by_id, st.group)
+    st.group = nil
+  end
+end
+
+local group = vim.api.nvim_create_augroup("FloatingClaudeInline", { clear = true })
+
 -- Buffer numbers are never reused, so a wiped buffer's entry would only sit
 -- there; but it holds on_enter, and what that closes over.
 vim.api.nvim_create_autocmd("BufWipeout", {
-  group = vim.api.nvim_create_augroup("FloatingClaudeInline", { clear = true }),
+  group = group,
   desc = "Forget the inline lines of a wiped buffer",
   callback = function(ev)
+    if shown[ev.buf] then
+      stop_fading(shown[ev.buf])
+    end
     shown[ev.buf] = nil
+  end,
+})
+
+-- An unloaded buffer's lines went with its text: nothing is left to fade.
+vim.api.nvim_create_autocmd("BufUnload", {
+  group = group,
+  desc = "Stop the clock on the inline lines of an unloaded buffer",
+  callback = function(ev)
+    if shown[ev.buf] then
+      stop_fading(shown[ev.buf])
+    end
   end,
 })
 
@@ -233,13 +272,11 @@ function M.render(buf, row, items, opts)
   highlights.ensure()
 
   local width = text_width(buf)
+  local group = config.options.inline.highlight or "FloatingClaudeInline"
   local virt = {}
   for _, item in ipairs(pick(items, math.max(1, config.options.inline.lines))) do
     local text = fit((item.text:gsub("[\r\n\t]+", " ")), width)
-    table.insert(
-      virt,
-      { { text, item.ask and "FloatingClaudeInlineAsk" or "FloatingClaudeInline" } }
-    )
+    table.insert(virt, { { text, item.ask and "FloatingClaudeInlineAsk" or group } })
   end
 
   if not st then
@@ -265,12 +302,77 @@ end
 function M.clear(buf)
   local st = shown[buf]
   shown[buf] = nil
+  if st then
+    stop_fading(st)
+  end
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
   if st then
     unmap_enter(buf, st)
+  end
+end
+
+--- Nothing is left for the lines to show: they go after `inline.linger_ms`
+--- (never, when it is false), or at once at the first change to the buffer from
+--- here on -- not one made before this call, whose TextChanged comes after it,
+--- nor the file reloaded from disk. Called again, the clock goes on from where
+--- it was, and what counts as a change is from the latest call. Nothing to do
+--- with no lines shown.
+---@param buf integer
+function M.release(buf)
+  local st = shown[buf]
+  if not st or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  st.tick = vim.api.nvim_buf_get_changedtick(buf)
+  if not st.group then
+    st.group = vim.api.nvim_create_augroup("FloatingClaudeInlineFade" .. buf, { clear = true })
+    vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+      group = st.group,
+      buffer = buf,
+      desc = "Take the inline lines down at your first change",
+      callback = function()
+        if shown[buf] == st and vim.api.nvim_buf_get_changedtick(buf) ~= st.tick then
+          M.clear(buf)
+        end
+      end,
+    })
+    vim.api.nvim_create_autocmd("FileChangedShellPost", {
+      group = st.group,
+      buffer = buf,
+      desc = "A reload from disk is not a change of yours",
+      callback = function()
+        if shown[buf] == st then
+          st.tick = vim.api.nvim_buf_get_changedtick(buf)
+        end
+      end,
+    })
+  end
+  local ms = config.options.inline.linger_ms
+  if type(ms) == "number" and not st.fade then
+    local timer = assert(vim.uv.new_timer())
+    st.fade = timer
+    timer:start(
+      math.max(0, ms),
+      0,
+      vim.schedule_wrap(function()
+        -- Held or cleared since it went off: not this clock's to act on.
+        if shown[buf] == st and st.fade == timer then
+          M.clear(buf)
+        end
+      end)
+    )
+  end
+end
+
+--- Something needs the lines again: undo release().
+---@param buf integer
+function M.hold(buf)
+  local st = shown[buf]
+  if st then
+    stop_fading(st)
   end
 end
 

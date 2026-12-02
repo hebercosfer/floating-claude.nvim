@@ -188,6 +188,75 @@ describe("spawning Claude", function()
       assert.is_nil(send.typed_at())
     end)
 
+    -- After a turn the box holds Claude Code's suggestion, never "": what it
+    -- reads at the Stop is what a stray key later leaves it as.
+    describe("at a Stop", function()
+      local parser = require("floating-claude.parser")
+      local original, now_ms, screen, clock
+
+      before_each(function()
+        original, now_ms, clock = parser.input_draft, record.now_ms, 1000
+        parser.input_draft = function()
+          return screen
+        end
+        record.now_ms = function()
+          return clock
+        end
+      end)
+
+      after_each(function()
+        parser.input_draft = original
+        record.now_ms = now_ms
+      end)
+
+      local function stop()
+        session.inject({ event = "Stop", at = record.now_ms(), message = "Done." })
+      end
+
+      -- The screen may not show a key that went in a few ms before the Stop: a
+      -- box read then that looks empty is no proof the draft is gone.
+      it("keeps a key typed just before it, the box not redrawn yet", function()
+        spawn()
+        type_into_claude()
+        clock = clock + 20
+        screen = ""
+        stop()
+        assert.is_true(send.typed())
+      end)
+
+      it("keeps a draft the box holds then", function()
+        spawn()
+        type_into_claude()
+        clock = clock + 2000
+        screen = "a draft"
+        stop()
+        assert.is_true(send.typed())
+      end)
+
+      it("keeps a key typed well before it, too: the next read of the box clears it", function()
+        spawn()
+        screen = "Fix the test"
+        stop()
+        type_into_claude()
+        clock = clock + 2000
+        stop()
+        assert.is_true(send.typed())
+        send.note_box(screen)
+        assert.is_false(send.typed())
+      end)
+
+      it("learns the box when nothing is typed: a key that leaves it so is no draft", function()
+        spawn()
+        screen = "Fix the test"
+        stop()
+        type_into_claude()
+        assert.is_true(send.typed())
+        clock = clock + 2000
+        send.note_box("Fix the test")
+        assert.is_false(send.typed())
+      end)
+    end)
+
     it("does not take a prompt Claude Code submitted itself for the draft's", function()
       spawn()
       type_into_claude()

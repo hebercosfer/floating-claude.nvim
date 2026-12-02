@@ -10,6 +10,11 @@ local ASKING = "Claude is asking you something · <CR> to open Claude"
 local DIDNT_TAKE = "Claude didn't take the prompt · <CR> to open Claude"
 local COULDNT_TELL = "couldn't tell which reply is this one · <CR> to open Claude"
 
+-- The prompt for a request: where the lines are, the framing, the instruction.
+local function framed(where, instruction)
+  return where .. " " .. request.FRAME .. instruction
+end
+
 -- Words that differ from one another, past what the cap on a prompt keeps: a
 -- repeated word would let any text match any other.
 local function long_instruction(replace)
@@ -68,7 +73,7 @@ describe("inline request", function()
         instruction = "add a retry",
         mention = "at",
       })
-      assert.equals("@lua/net.lua#L12-14 add a retry", req.prompt)
+      assert.equals(framed("@lua/net.lua#L12-14", "add a retry"), req.prompt)
     end)
   end)
 
@@ -84,41 +89,56 @@ describe("inline request", function()
     end
 
     it("mentions the range with @, the path relative to the working directory", function()
-      assert.equals("@lua/net.lua#L12-14 add a retry with backoff", prompt())
+      assert.equals(framed("@lua/net.lua#L12-14", "add a retry with backoff"), prompt())
+    end)
+
+    -- In a session already about something else, a bare instruction ("I would
+    -- prefer this to be a remote branch") was taken as talk about that; the
+    -- frame says the request is about the lines, and what to do with them.
+    it("frames the instruction as an inline request about the lines, kept verbatim", function()
+      assert.equals(
+        "@lua/net.lua#L12-14 Inline request from my editor about those lines: edit them"
+          .. " if the instruction asks for a change, otherwise just answer briefly."
+          .. " Instruction: add a retry with backoff",
+        prompt()
+      )
     end)
 
     it("mentions a single line as #L<n>", function()
       assert.equals(
-        "@lua/net.lua#L12 do it",
+        framed("@lua/net.lua#L12", "do it"),
         prompt({ line1 = 12, line2 = 12, instruction = "do it" })
       )
     end)
 
     it("puts the lines in order whichever way the range was drawn", function()
-      assert.equals("@lua/net.lua#L12-14 x", prompt({ line1 = 14, line2 = 12, instruction = "x" }))
+      assert.equals(
+        framed("@lua/net.lua#L12-14", "x"),
+        prompt({ line1 = 14, line2 = 12, instruction = "x" })
+      )
     end)
 
     it('names the range in words with mention = "words"', function()
       assert.equals(
-        "In lua/net.lua, lines 12-14: add a retry with backoff",
+        framed("See lua/net.lua, lines 12-14.", "add a retry with backoff"),
         prompt({ mention = "words" })
       )
       assert.equals(
-        "In lua/net.lua, line 12: do it",
+        framed("See lua/net.lua, line 12.", "do it"),
         prompt({ mention = "words", line1 = 12, line2 = 12, instruction = "do it" })
       )
     end)
 
     it("takes a path that is already relative as it is", function()
       assert.equals(
-        "@lua/net.lua#L1-2 x",
+        framed("@lua/net.lua#L1-2", "x"),
         prompt({ file = "lua/net.lua", line1 = 1, line2 = 2, instruction = "x" })
       )
     end)
 
     it("leaves a file outside the working directory by its full path", function()
       assert.equals(
-        "@/elsewhere/net.lua#L1-2 x",
+        framed("@/elsewhere/net.lua#L1-2", "x"),
         prompt({ file = "/elsewhere/net.lua", line1 = 1, line2 = 2, instruction = "x" })
       )
     end)
@@ -128,7 +148,7 @@ describe("inline request", function()
     describe("relative to Claude's working directory", function()
       it("is the path under it", function()
         assert.equals(
-          "@lua/net.lua#L1-2 x",
+          framed("@lua/net.lua#L1-2", "x"),
           prompt({
             file = "/work/app/lua/net.lua",
             cwd = "/work/app",
@@ -141,7 +161,7 @@ describe("inline request", function()
 
       it("takes a directory given with a trailing slash alike", function()
         assert.equals(
-          "@lua/net.lua#L1-2 x",
+          framed("@lua/net.lua#L1-2", "x"),
           prompt({
             file = "/work/app/lua/net.lua",
             cwd = "/work/app/",
@@ -154,14 +174,14 @@ describe("inline request", function()
 
       it("is the full path for a file outside it, wherever Neovim is", function()
         assert.equals(
-          "@" .. vim.fn.getcwd() .. "/lua/net.lua#L1-2 x",
+          framed("@" .. vim.fn.getcwd() .. "/lua/net.lua#L1-2", "x"),
           prompt({ cwd = "/work/app", line1 = 1, line2 = 2, instruction = "x" })
         )
       end)
 
       it("is the full path for a file in a directory that only starts like it", function()
         assert.equals(
-          "@/work/application/net.lua#L1-2 x",
+          framed("@/work/application/net.lua#L1-2", "x"),
           prompt({
             file = "/work/application/net.lua",
             cwd = "/work/app",
@@ -174,7 +194,7 @@ describe("inline request", function()
 
       it("is the root's whole tree when Claude runs at the root", function()
         assert.equals(
-          "@work/net.lua#L1-2 x",
+          framed("@work/net.lua#L1-2", "x"),
           prompt({ file = "/work/net.lua", cwd = "/", line1 = 1, line2 = 2, instruction = "x" })
         )
       end)
@@ -182,19 +202,25 @@ describe("inline request", function()
 
     it("names the range in words when the path has a space, which a mention cannot hold", function()
       assert.equals(
-        "In my notes/net.lua, lines 1-2: x",
+        framed("See my notes/net.lua, lines 1-2.", "x"),
         prompt({ file = "my notes/net.lua", line1 = 1, line2 = 2, instruction = "x" })
       )
     end)
 
     it("keeps a multi-line instruction's line breaks", function()
-      assert.equals("@lua/net.lua#L12-14 first\nsecond", prompt({ instruction = "first\nsecond" }))
+      assert.equals(
+        framed("@lua/net.lua#L12-14", "first\nsecond"),
+        prompt({ instruction = "first\nsecond" })
+      )
     end)
 
     it(
       "takes the escape character out of the instruction, which would end the paste early",
       function()
-        assert.equals("@lua/net.lua#L12-14 a[201~b", prompt({ instruction = "a\27[201~b" }))
+        assert.equals(
+          framed("@lua/net.lua#L12-14", "a[201~b"),
+          prompt({ instruction = "a\27[201~b" })
+        )
       end
     )
   end)
@@ -243,7 +269,7 @@ describe("inline request", function()
         assert.is_true(request.on_record(req, {
           event = "UserPromptSubmit",
           at = 1100,
-          prompt = "@lua/net.lua#L12-14 add a retry with backoff",
+          prompt = framed("@lua/net.lua#L12-14", "add a retry with backoff"),
         }))
         assert.equals("running", req.phase)
       end)
@@ -288,7 +314,8 @@ describe("inline request", function()
 
       it("does not take a long prompt that merely starts alike", function()
         local req = sent({ instruction = long_instruction() })
-        local other = record.cap("@lua/net.lua#L12-14 " .. long_instruction(100), record.TEXT_CAP)
+        local other =
+          record.cap(framed("@lua/net.lua#L12-14", long_instruction(100)), record.TEXT_CAP)
         assert.is_false(
           request.on_record(req, { event = "UserPromptSubmit", at = 1100, prompt = other })
         )
@@ -818,6 +845,21 @@ describe("inline request", function()
       assert.same({
         "▸ add a retry with backoff",
         "waiting for Claude to finish · :FloatingClaudeInline clear cancels",
+      }, request.items(req))
+    end)
+
+    it("says Claude is starting while the request waits for that", function()
+      local req = request.new({
+        file = "a.lua",
+        line1 = 1,
+        line2 = 1,
+        instruction = "add a retry",
+        mention = "at",
+      })
+      req.starting = true
+      assert.same({
+        "▸ add a retry",
+        "waiting for Claude to start · :FloatingClaudeInline clear cancels",
       }, request.items(req))
     end)
 

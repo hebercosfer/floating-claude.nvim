@@ -229,6 +229,8 @@ end
 -- Claude takes a prompt. A prompt Claude Code submitted itself is not one you
 -- typed, and leaves a draft where it is: a deviation from "every prompt", for
 -- a draft read as Claude's suggestion is the one thing a paste cannot undo.
+-- The box is read at each Stop too, to remember what it holds with nothing
+-- typed (send.note_stop): a key that leaves it so is no draft.
 local function watch_typing()
   if not config.options.inline.enabled then
     return
@@ -239,6 +241,8 @@ local function watch_typing()
   session.on_record("typing", function(rec)
     if rec.event == "UserPromptSubmit" and not rec.synthetic then
       send.reset_typed()
+    elseif rec.event == "Stop" then
+      send.note_stop(require("floating-claude.parser").input_draft())
     end
   end)
 end

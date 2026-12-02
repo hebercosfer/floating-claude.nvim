@@ -66,6 +66,28 @@ describe("inline send", function()
       end)
     end
 
+    -- A Claude just started has not drawn its input box yet: a box that cannot
+    -- be read then is Claude starting, not a draft, and the request waits for it
+    -- -- whichever way when_busy is set, for there is nothing yet to paste into.
+    describe("while Claude is starting", function()
+      for _, busy in ipairs({ "wait", "send" }) do
+        it(busy .. ": waits for an unreadable box, typed into or not", function()
+          assert.equals("starting", send.gate(busy, "idle", nil, false, true))
+          assert.equals("starting", send.gate(busy, "idle", nil, true, true))
+          assert.equals("starting", send.gate(busy, "working", nil, false, true))
+        end)
+
+        it(busy .. ": still says Claude is asking before anything else", function()
+          assert.equals("asking", send.gate(busy, "request", nil, false, true))
+        end)
+
+        it(busy .. ": reads a box it can read as it always does", function()
+          assert.equals("send", send.gate(busy, "idle", "", false, true))
+          assert.equals("draft", send.gate(busy, "idle", "half a thought", true, true))
+        end)
+      end
+    end)
+
     it("does not paste over text when it cannot tell whether it was typed", function()
       assert.equals("draft", send.gate("wait", "idle", "some text"))
       assert.equals("draft", send.gate("send", "idle", "some text"))
@@ -327,9 +349,10 @@ describe("inline send", function()
       it("goes when the box reads empty, as the typing does", function()
         send.watch_typing(buf)
         vim.paste({ "a draft" }, -1)
-        send.clear_typed_if_empty("a draft")
+        clock = clock + send.SETTLE_MS
+        send.note_box("a draft")
         assert.equals(1000, send.typed_at())
-        send.clear_typed_if_empty("")
+        send.note_box("")
         assert.is_nil(send.typed_at())
       end)
 
@@ -341,45 +364,263 @@ describe("inline send", function()
       end)
     end)
 
-    describe("clear_typed_if_empty", function()
-      local original
+    -- Whether Claude's input box has been on the screen since the watch began:
+    -- until it has, Claude is still starting.
+    describe("box_seen", function()
+      after_each(function()
+        send.unwatch_typing()
+      end)
 
-      before_each(function()
-        original = vim.paste
+      it("is false when the watch begins, and while the box cannot be read", function()
+        send.note_box("")
+        send.watch_typing(buf)
+        assert.is_false(send.box_seen())
+        send.note_box(nil)
+        send.note_stop(nil)
+        assert.is_false(send.box_seen())
+      end)
+
+      it("is true once the box is read, empty or not, at a key or at a Stop", function()
+        send.watch_typing(buf)
+        send.note_box("")
+        assert.is_true(send.box_seen())
+        send.watch_typing(buf)
+        send.note_box('Try "write a test"')
+        assert.is_true(send.box_seen())
+        send.watch_typing(buf)
+        send.note_stop("")
+        assert.is_true(send.box_seen())
+      end)
+
+      it("stays true when the box later cannot be read: a dialog over it", function()
+        send.watch_typing(buf)
+        send.note_box("")
+        send.note_box(nil)
+        assert.is_true(send.box_seen())
+      end)
+
+      it("is true even when a key a moment ago keeps the read from counting", function()
+        local original, now_ms, clock = vim.paste, record.now_ms, 1000
+        record.now_ms = function()
+          return clock
+        end
         vim.paste = function()
           return true
         end
         vim.api.nvim_set_current_buf(buf)
         send.watch_typing(buf)
-        -- Something typed, in the one way a spec can do here.
+        vim.paste({ "k" }, -1)
+        send.note_box("k")
+        vim.paste = original
+        record.now_ms = now_ms
+        assert.is_true(send.box_seen())
+      end)
+
+      it("is forgotten by a new watch and by unwatch_typing", function()
+        send.watch_typing(buf)
+        send.note_box("")
+        send.watch_typing(buf)
+        assert.is_false(send.box_seen())
+        send.note_box("")
+        send.unwatch_typing()
+        assert.is_false(send.box_seen())
+      end)
+    end)
+
+    describe("note_box", function()
+      local original, now_ms, clock
+
+      before_each(function()
+        original, now_ms, clock = vim.paste, record.now_ms, 1000
+        record.now_ms = function()
+          return clock
+        end
+        vim.paste = function()
+          return true
+        end
+        vim.api.nvim_set_current_buf(buf)
+        send.watch_typing(buf)
+        -- Something typed, in the one way a spec can do here, a while ago: the
+        -- screen has caught up with it.
         vim.paste({ "a draft" }, -1)
+        clock = clock + send.SETTLE_MS
       end)
 
       after_each(function()
         send.unwatch_typing()
         vim.paste = original
+        record.now_ms = now_ms
+      end)
+
+      -- The screen may not show a key yet a moment after it: an empty box then is
+      -- not believed, whoever reads it.
+      it("does not forget a key within SETTLE_MS of it, the box empty or not", function()
+        clock = 1000 + send.SETTLE_MS - 1
+        send.note_box("")
+        assert.is_true(send.typed())
+        clock = 1000 + send.SETTLE_MS
+        send.note_box("")
+        assert.is_false(send.typed())
       end)
 
       it("forgets what was typed when the box reads empty", function()
         assert.is_true(send.typed())
-        send.clear_typed_if_empty("")
+        send.note_box("")
         assert.is_false(send.typed())
       end)
 
       it("keeps it while the box holds text", function()
-        send.clear_typed_if_empty("a draft")
+        send.note_box("a draft")
         assert.is_true(send.typed())
       end)
 
       it("keeps it when the box could not be read", function()
-        send.clear_typed_if_empty(nil)
+        send.note_box(nil)
         assert.is_true(send.typed())
       end)
 
       it("makes the gate send again over what was typed and then deleted", function()
         assert.equals("draft", send.gate("wait", "idle", "half", send.typed()))
-        send.clear_typed_if_empty("")
+        send.note_box("")
         assert.equals("send", send.gate("wait", "idle", "Claude's next suggestion", send.typed()))
+      end)
+    end)
+
+    -- After a turn Claude Code fills the box with a suggestion, so it never reads
+    -- empty: one stray key -- an arrow, Ctrl-C -- would count as a draft until
+    -- the next prompt. What the box held before you typed tells it apart.
+    describe("what the box held before you typed", function()
+      local parser = require("floating-claude.parser")
+      local original_paste, original_draft, now_ms, screen, clock
+
+      -- A key typed into Claude's terminal, with the box showing `before` as it
+      -- goes in and `after` once it has: a paste is the one way a spec can type
+      -- here, and it reads the box the way a key does. Then the screen catches up.
+      local function key(before, after)
+        screen = before
+        vim.paste({ "k" }, -1)
+        screen = after
+        clock = clock + send.SETTLE_MS
+      end
+
+      before_each(function()
+        send.box_readable = box_readable
+        now_ms, clock = record.now_ms, 1000
+        record.now_ms = function()
+          return clock
+        end
+        original_draft = parser.input_draft
+        parser.input_draft = function()
+          return screen
+        end
+        original_paste = vim.paste
+        vim.paste = function()
+          return true
+        end
+        vim.api.nvim_set_current_buf(buf)
+        send.watch_typing(buf)
+        screen = ""
+      end)
+
+      after_each(function()
+        send.unwatch_typing()
+        vim.paste = original_paste
+        parser.input_draft = original_draft
+        record.now_ms = now_ms
+      end)
+
+      it("does not forget a key a moment after it, the suggestion still on screen", function()
+        screen = "Fix the test"
+        vim.paste({ "k" }, -1)
+        clock = clock + 50
+        send.note_box("Fix the test")
+        assert.is_true(send.typed())
+      end)
+
+      -- At a Stop the box may not show a key that went in just before it: what
+      -- is read there is only remembered, never taken to clear the typing.
+      describe("note_stop", function()
+        it("remembers the box when nothing is typed", function()
+          send.note_stop("Run the suite")
+          key("Run the suite", "Run the suite")
+          send.note_box("Run the suite")
+          assert.is_false(send.typed())
+        end)
+
+        it("never forgets typing, the box empty or as remembered", function()
+          key("Fix the test", "Fix the test")
+          send.note_stop("")
+          assert.is_true(send.typed())
+          send.note_stop("Fix the test")
+          assert.is_true(send.typed())
+        end)
+
+        it("does not remember a box you have typed into", function()
+          key("Fix the test", "half")
+          send.note_stop("half")
+          send.note_box("Fix the test")
+          assert.is_false(send.typed())
+        end)
+
+        it("changes nothing on a box it cannot read", function()
+          send.note_stop("Run the suite")
+          send.note_stop(nil)
+          key("Run the suite", "Run the suite")
+          send.note_box("Run the suite")
+          assert.is_false(send.typed())
+        end)
+      end)
+
+      it("forgets a key that left Claude's suggestion as it was", function()
+        key("Fix the test", "Fix the test")
+        assert.is_true(send.typed())
+        send.note_box(screen)
+        assert.is_false(send.typed())
+        assert.is_nil(send.typed_at())
+        assert.equals("send", send.gate("wait", "idle", screen, send.typed()))
+      end)
+
+      it("keeps a prompt the key brought back, and text you typed", function()
+        key("Fix the test", "an earlier prompt")
+        send.note_box(screen)
+        assert.is_true(send.typed())
+        assert.equals("draft", send.gate("wait", "idle", screen, send.typed()))
+        send.note_box("Fix the test and more")
+        assert.is_true(send.typed())
+      end)
+
+      it("keeps an @-mention put in the box", function()
+        key("Fix the test", "@lua/net.lua#L1 ")
+        send.note_box(screen)
+        assert.is_true(send.typed())
+      end)
+
+      it("does not learn the box while something is typed in it", function()
+        key("Fix the test", "half")
+        key("half", "half a thought")
+        send.note_box("half")
+        assert.is_true(send.typed())
+        send.note_box("Fix the test")
+        assert.is_false(send.typed())
+      end)
+
+      it("learns the next suggestion after the next turn, and forgets the last", function()
+        key("Fix the test", "Fix the test")
+        send.note_box(screen)
+        assert.is_false(send.typed())
+        -- Claude takes a prompt, and suggests something else after the turn.
+        send.reset_typed()
+        key("Run the suite", "Run the suite")
+        send.note_box("Fix the test")
+        assert.is_true(send.typed())
+        send.note_box("Run the suite")
+        assert.is_false(send.typed())
+      end)
+
+      it("changes nothing on a box it cannot read", function()
+        key("Fix the test", "Fix the test")
+        send.note_box(nil)
+        assert.is_true(send.typed())
       end)
     end)
 
@@ -466,9 +707,19 @@ describe("inline send", function()
           "<C-LeftMouse>",
           "<ScrollWheelUp>",
           "<ScrollWheelDown>",
+          "<S-ScrollWheelLeft>",
+          "<RightRelease>",
+          "<MiddleRelease>",
+          "<MiddleDrag>",
+          "<MouseMove>",
         }) do
           assert.is_false(typing(key(k), key(k), "t"), k)
         end
+      end)
+
+      it("is the middle button, which pastes into the terminal", function()
+        assert.is_true(typing(key("<MiddleMouse>"), key("<MiddleMouse>"), "t"))
+        assert.is_true(typing(key("<C-MiddleMouse>"), key("<C-MiddleMouse>"), "t"))
       end)
 
       it("is not a key typed in another buffer", function()
@@ -484,6 +735,13 @@ describe("inline send", function()
       it("is a put in terminal-normal mode, which sends the register to the terminal", function()
         assert.is_true(typing("p", "p", "nt"))
         assert.is_true(typing("P", "P", "nt"))
+      end)
+
+      it("is a put from <C-\\><C-o>, one normal-mode command out of terminal mode", function()
+        assert.is_true(typing("p", "p", "ntT"))
+        assert.is_true(typing("P", "P", "ntT"))
+        assert.is_false(typing("j", "j", "ntT"))
+        assert.is_false(typing("p", "p", "ntT", other))
       end)
 
       it("is not a put anywhere else, nor another key in terminal-normal mode", function()
@@ -653,9 +911,15 @@ describe("inline send", function()
         seen = seen
           or run([[
           local send = require("floating-claude.inline.send")
-          -- Claude's box is on the screen unless a step says it is not.
-          local readable = true
-          send.box_readable = function() return readable end
+          local parser = require("floating-claude.parser")
+          -- Claude's box is on the screen unless a step says it is not, and
+          -- holds what `screen` says.
+          local readable, screen = true, ""
+          parser.input_draft = function() return readable and screen or nil end
+          -- A clock of its own: a read of the box is a while after the key.
+          local clock = 0
+          require("floating-claude.hooks.record").now_ms = function() return clock end
+          local function read_box() clock = clock + 1000; send.note_box(screen) end
           vim.keymap.set("t", "<C-q>", "x")
           vim.keymap.set("t", "<F5>", function() end)
           -- A mapping that pastes, as a terminal-mode mapping of yours might.
@@ -713,12 +977,20 @@ describe("inline send", function()
             function() note("a motion in terminal-normal mode"); vim.fn.setreg('"', "put"); feed("p") end,
             function() note("p in terminal-normal mode"); feed("P") end,
             function() note("P in terminal-normal mode"); feed("i") end,
+            function() send.reset_typed(); feed("<C-\\><C-o>") end,
+            function() note("Ctrl-\\ Ctrl-O, out of terminal mode for a command"); vim.fn.setreg('"', "put"); feed("p") end,
+            function() note("p after Ctrl-\\ Ctrl-O") end,
             function() send.reset_typed(); feed("<Esc>") end,
             function() note("Esc") end,
             function() vim.api.nvim_paste("pasted text", false, -1) end,
             function() note("a paste into the watched terminal"); readable = false; feed("a") end,
             function() note("a key with no box on the screen"); readable = true; feed("a") end,
-            function() note("a key with the box on the screen") end,
+            function() note("a key with the box on the screen"); screen = "Fix the test"; send.reset_typed(); feed("<Left>") end,
+            function() read_box(); note("Left over the suggestion, which stays"); feed("<Down>") end,
+            function() screen = "an earlier prompt"; read_box(); note("a key that brought back a prompt") end,
+            function() screen = "Fix the test"; send.reset_typed(); feed("<Tab>") end,
+            function() read_box(); note("Tab, which takes the suggestion"); send.reset_typed(); feed("<Right>") end,
+            function() read_box(); note("Right, which takes it too") end,
           }
           local at = 0
           local function step()
@@ -802,8 +1074,23 @@ describe("inline send", function()
         assert.is_true(saw("P in terminal-normal mode"))
       end)
 
+      it("sees a put run by Ctrl-\\ Ctrl-O, and not the way out itself", function()
+        assert.is_false(saw("Ctrl-\\ Ctrl-O, out of terminal mode for a command"))
+        assert.is_true(saw("p after Ctrl-\\ Ctrl-O"))
+      end)
+
       it("sees a paste", function()
         assert.is_true(saw("a paste into the watched terminal"))
+      end)
+
+      it("forgets a stray key that left Claude's suggestion as it was", function()
+        assert.is_false(saw("Left over the suggestion, which stays"))
+        assert.is_true(saw("a key that brought back a prompt"))
+      end)
+
+      it("keeps a key that took the suggestion, which then reads the same", function()
+        assert.is_true(saw("Tab, which takes the suggestion"))
+        assert.is_true(saw("Right, which takes it too"))
       end)
 
       it("sees a key only while the box is on the screen", function()

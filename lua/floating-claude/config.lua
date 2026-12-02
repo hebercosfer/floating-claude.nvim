@@ -105,9 +105,9 @@ M.defaults = {
 
   -- Inline mode: ask Claude about the code in front of you. Select lines (or
   -- stand on one), press `keymaps.inline`, and type an instruction in an input
-  -- that opens right under the code. What happens next shows as dim virtual
-  -- lines under the code too, a few at most; the whole exchange is always in
-  -- the float.
+  -- that opens right under the code. What happens next shows as virtual lines
+  -- under the code too, a few at most; the whole exchange is always in the
+  -- float.
   inline = {
     -- false turns inline mode off: no key, and the command does nothing.
     enabled = true,
@@ -124,6 +124,15 @@ M.defaults = {
     when_busy = "wait",
     -- Virtual lines shown under the code, at most.
     lines = 3,
+    -- How long, in ms, the lines stay once nothing is left for them to show:
+    -- the request is over, and no review or diff of it waits for you. false
+    -- keeps them until cleared. Either way, they go at once when you change
+    -- the buffer from then on.
+    linger_ms = 10000,
+    -- The highlight group the lines are drawn in. Its default links to
+    -- DiagnosticVirtualTextInfo; a line where Claude is asking you something
+    -- is drawn in FloatingClaudeInlineAsk whatever this says.
+    highlight = "FloatingClaudeInline",
     -- Rows the input grows to before it scrolls.
     max_input_height = 6,
     -- Layout of a diff Claude opens for an inline request: "unified" is
