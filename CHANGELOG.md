@@ -21,6 +21,17 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   A floor that moves up no longer leaves a maintained line behind either; the
   README's "Older Neovim" says so.
 
+### Fixed
+
+- A `terminal_cmd` that starts with `~`, such as the README's
+  `"~/.claude/local/claude"`, works. claudecode.nvim passes the command on as
+  written and neither `vim.system` nor `jobstart` expands a `~` in an argv, so
+  the version check could not run the binary and the hooks were refused with
+  "the Claude Code version could not be read", leaving the corner to read the
+  screen; the terminal itself failed to start the same path. The `~` of the
+  command's binary is now expanded for both, and the rest of the command is
+  left as it is.
+
 ## [0.6.0] - 2026-12-08
 
 Inline mode: ask Claude about the code in front of you, from where it is, and
