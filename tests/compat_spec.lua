@@ -18,6 +18,27 @@ local function stub_cli(output, exit_code)
   return path
 end
 
+-- A throwaway $HOME holding a stand-in CLI at bin/claude, so a "~" in the
+-- command has somewhere to point. Returns its path, and puts $HOME back after
+-- each spec.
+local original_home
+local function stub_home_cli(output)
+  original_home = original_home or vim.env.HOME
+  local home = vim.fn.tempname()
+  vim.fn.mkdir(home .. "/bin", "p")
+  vim.fn.writefile({ "#!/bin/sh", ("echo '%s'"):format(output) }, home .. "/bin/claude")
+  vim.fn.setfperm(home .. "/bin/claude", "rwxr-xr-x")
+  vim.env.HOME = home
+  return home
+end
+
+local function restore_home()
+  if original_home then
+    vim.env.HOME = original_home
+    original_home = nil
+  end
+end
+
 local function stub_claudecode(overrides)
   overrides = overrides or {}
   package.loaded["claudecode"] = {
@@ -44,6 +65,7 @@ describe("compat", function()
 
   after_each(function()
     unstub_claudecode()
+    restore_home()
     config.setup({})
   end)
 
@@ -117,6 +139,26 @@ describe("compat", function()
     end)
   end)
 
+  -- claudecode.nvim hands terminal_cmd over as written, and the README
+  -- documents terminal_cmd = "~/.claude/local/claude". Nothing between us and
+  -- the process expands the "~", so we do, on the binary only.
+  describe("expand_home", function()
+    it("expands a leading ~ to the home directory", function()
+      local home = stub_home_cli("2.1.220")
+      assert.equals(home, compat.expand_home("~"))
+      assert.equals(home .. "/bin/claude", compat.expand_home("~/bin/claude"))
+    end)
+
+    it("leaves everything else as it is", function()
+      stub_home_cli("2.1.220")
+      assert.equals("claude", compat.expand_home("claude"))
+      assert.equals("/opt/claude", compat.expand_home("/opt/claude"))
+      assert.equals("/opt/~/claude", compat.expand_home("/opt/~/claude"))
+      assert.equals("~claude", compat.expand_home("~claude"))
+      assert.equals("", compat.expand_home(""))
+    end)
+  end)
+
   describe("cli_version", function()
     it("reads the version the CLI prints", function()
       assert.equals("2.1.220", compat.cli_version(stub_cli("2.1.220 (Claude Code)")))
@@ -129,6 +171,54 @@ describe("compat", function()
     it("is nil when the CLI fails or is absent", function()
       assert.is_nil(compat.cli_version(stub_cli("boom", 1)))
       assert.is_nil(compat.cli_version("/nonexistent/claude"))
+    end)
+
+    it("expands a ~ in the binary, and only there", function()
+      stub_home_cli("2.1.220 (Claude Code)")
+      assert.equals("2.1.220", compat.cli_version("~/bin/claude"))
+      assert.equals("2.1.220", compat.cli_version("~/bin/claude --flag ~/notes"))
+    end)
+
+    it("is nil for a ~ binary that is absent", function()
+      stub_home_cli("2.1.220 (Claude Code)")
+      assert.is_nil(compat.cli_version("~/nonexistent/claude"))
+    end)
+
+    it("runs the expanded binary with --version", function()
+      local home = stub_home_cli("2.1.220 (Claude Code)")
+      local system = vim.system
+      local argv
+      vim.system = function(cmd, ...)
+        argv = cmd
+        return system(cmd, ...)
+      end
+      local ok = pcall(compat.cli_version, "~/bin/claude --flag")
+      vim.system = system
+      assert.is_true(ok)
+      assert.same({ home .. "/bin/claude", "--version" }, argv)
+    end)
+  end)
+
+  describe("cli_version_async", function()
+    it("runs the expanded binary with --version", function()
+      local home = stub_home_cli("2.1.220 (Claude Code)")
+      local system = vim.system
+      local argv
+      vim.system = function(cmd, _, on_exit)
+        argv = cmd
+        on_exit({ code = 0, stdout = "2.1.220 (Claude Code)\n" })
+        return {}
+      end
+      local version
+      compat.cli_version_async("~/bin/claude --flag", function(v)
+        version = v
+      end)
+      vim.wait(1000, function()
+        return version ~= nil
+      end)
+      vim.system = system
+      assert.same({ home .. "/bin/claude", "--version" }, argv)
+      assert.equals("2.1.220", version)
     end)
   end)
 
@@ -173,6 +263,11 @@ describe("compat", function()
       assert.is_true((fresh.hooks_ready(cli)))
     end)
 
+    it("reads the version of a ~ binary", function()
+      stub_home_cli("2.1.317 (Claude Code)")
+      assert.same({ true, nil }, { fresh_compat().hooks_ready("~/bin/claude --resume") })
+    end)
+
     it("does not guess when the version cannot be read", function()
       local ok, reason = fresh_compat().hooks_ready("/nonexistent/claude")
       assert.is_false(ok)
@@ -211,6 +306,13 @@ describe("compat", function()
       assert.equals(vim.log.levels.WARN, notified.level)
       assert.is_not_nil(notified.msg:find("1.9.3", 1, true))
       assert.is_not_nil(notified.msg:find(tostring(require("floating-claude.version")), 1, true))
+    end)
+
+    it("reads the CLI behind a ~ in the command", function()
+      stub_home_cli("1.9.3 (Claude Code)")
+      capture("~/bin/claude")
+      assert.is_not_nil(notified)
+      assert.is_not_nil(notified.msg:find("Claude Code 1.9.3", 1, true))
     end)
 
     it("reports both sides in one warning", function()
