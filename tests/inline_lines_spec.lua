@@ -194,10 +194,20 @@ describe("inline lines", function()
       assert.equals("…", vim.fn.strcharpart(got, vim.fn.strchars(got) - 1))
     end)
 
-    it("defines the groups as default links", function()
+    it("defines the groups as default links, the lines' apart from comments", function()
       lines.render(buf, 2, { "a" })
-      assert.equals("Comment", vim.api.nvim_get_hl(0, { name = "FloatingClaudeInline" }).link)
+      local plain = vim.api.nvim_get_hl(0, { name = "FloatingClaudeInline" })
+      assert.equals("DiagnosticVirtualTextInfo", plain.link)
+      assert.is_true(plain.default)
       assert.equals("Question", vim.api.nvim_get_hl(0, { name = "FloatingClaudeInlineAsk" }).link)
+    end)
+
+    it("draws in the group inline.highlight names; an ask item keeps its own", function()
+      config.setup({ inline = { highlight = "Search" } })
+      lines.render(buf, 2, { "a", { text = "b", ask = true } })
+      local virt = marks(buf)[1][4].virt_lines
+      assert.equals("Search", virt[1][1][2])
+      assert.equals("FloatingClaudeInlineAsk", virt[2][1][2])
     end)
   end)
 
@@ -311,6 +321,269 @@ describe("inline lines", function()
         lines.clear(buf)
         lines.clear(99999)
       end)
+    end)
+  end)
+
+  -- Once nothing is left for the lines to show, they go: after inline.linger_ms,
+  -- or at your first change to the buffer.
+  describe("release", function()
+    -- The timers made during the spec that are running: the fading clock is
+    -- one. Counted from vim.uv.new_timer rather than vim.uv.walk, which never
+    -- calls its callback inside a coroutine on Neovim 0.11 -- and every spec
+    -- runs in one.
+    local new_timer, made
+
+    before_each(function()
+      new_timer, made = vim.uv.new_timer, {}
+      vim.uv.new_timer = function(...)
+        local timer = new_timer(...)
+        table.insert(made, timer)
+        return timer
+      end
+    end)
+
+    after_each(function()
+      vim.uv.new_timer = new_timer
+    end)
+
+    local function timers()
+      local n = 0
+      for _, timer in ipairs(made) do
+        local ok, active = pcall(function()
+          return not timer:is_closing() and timer:is_active()
+        end)
+        if ok and active then
+          n = n + 1
+        end
+      end
+      return n
+    end
+
+    -- The autocmds that take the lines down at a change.
+    local function on_change()
+      return #vim.api.nvim_get_autocmds({ event = { "TextChanged", "TextChangedI" }, buffer = buf })
+    end
+
+    local function gone()
+      return #marks(buf) == 0
+    end
+
+    it("takes the lines down, and the <CR> with them, once inline.linger_ms has passed", function()
+      config.setup({ inline = { linger_ms = 30 } })
+      lines.render(buf, 2, { "a" }, { on_enter = function() end })
+      lines.release(buf)
+      assert.is_false(gone())
+      assert.is_true(vim.wait(1000, gone, 10))
+      assert.same({}, vim.api.nvim_buf_get_keymap(buf, "n"))
+      assert.is_nil(lines.range(buf))
+    end)
+
+    it("leaves them up with linger_ms = false", function()
+      config.setup({ inline = { linger_ms = false } })
+      local before = timers()
+      lines.render(buf, 2, { "a" })
+      lines.release(buf)
+      assert.equals(before, timers())
+      assert.is_false(vim.wait(100, gone, 10))
+    end)
+
+    it("starts the clock once, however often it is called", function()
+      config.setup({ inline = { linger_ms = 60000 } })
+      local before = timers()
+      lines.render(buf, 2, { "a" })
+      lines.release(buf)
+      local listening = on_change()
+      assert.is_true(listening > 0)
+      lines.release(buf)
+      assert.equals(before + 1, timers())
+      assert.equals(listening, on_change())
+    end)
+
+    it("is nothing with no lines shown", function()
+      local before = timers()
+      lines.release(buf)
+      lines.release(99999)
+      assert.equals(before, timers())
+      assert.equals(0, on_change())
+    end)
+
+    it("is undone by hold: the clock stopped, the change ignored", function()
+      config.setup({ inline = { linger_ms = 30 } })
+      local before = timers()
+      lines.render(buf, 2, { "a" })
+      lines.release(buf)
+      lines.hold(buf)
+      assert.equals(before, timers())
+      assert.equals(0, on_change())
+      assert.is_false(vim.wait(150, gone, 10))
+    end)
+
+    it("is undone by clear, so a later render is not taken down by it", function()
+      config.setup({ inline = { linger_ms = 30 } })
+      local before = timers()
+      lines.render(buf, 2, { "a" })
+      lines.release(buf)
+      lines.clear(buf)
+      assert.equals(before, timers())
+      assert.equals(0, on_change())
+      lines.render(buf, 2, { "b" })
+      assert.is_false(vim.wait(150, gone, 10))
+    end)
+
+    it("stops the clock when the buffer is unloaded, or wiped", function()
+      config.setup({ inline = { linger_ms = 60000 } })
+      local before = timers()
+      vim.bo[buf].bufhidden = "hide"
+      lines.render(buf, 2, { "a" })
+      lines.release(buf)
+      assert.equals(before + 1, timers())
+      vim.cmd("enew")
+      vim.cmd("bunload! " .. buf)
+      assert.equals(before, timers())
+
+      local other = vim.api.nvim_create_buf(false, true)
+      lines.render(other, 0, { "a" })
+      lines.release(other)
+      assert.equals(before + 1, timers())
+      vim.api.nvim_buf_delete(other, { force = true })
+      assert.equals(before, timers())
+    end)
+
+    it("takes the lines down at the first change to the buffer from then on", function()
+      config.setup({ inline = { linger_ms = false } })
+      lines.render(buf, 2, { "a" }, { on_enter = function() end })
+      lines.release(buf)
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE" })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_true(gone())
+      assert.same({}, vim.api.nvim_buf_get_keymap(buf, "n"))
+      assert.equals(0, on_change())
+    end)
+
+    it("and in insert mode", function()
+      config.setup({ inline = { linger_ms = false } })
+      lines.render(buf, 2, { "a" })
+      lines.release(buf)
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE" })
+      vim.api.nvim_exec_autocmds("TextChangedI", { buffer = buf })
+      assert.is_true(gone())
+    end)
+
+    it("does not take a change made before it for yours", function()
+      config.setup({ inline = { linger_ms = false } })
+      lines.render(buf, 2, { "a" })
+      -- The plugin's own write -- an edit accepted, a diff reloaded -- whose
+      -- TextChanged comes after the release.
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE" })
+      lines.release(buf)
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_false(gone())
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "One" })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_true(gone())
+    end)
+
+    it("does not take the file reloaded from disk for a change of yours", function()
+      config.setup({ inline = { linger_ms = false } })
+      local file = vim.fn.tempname() .. ".txt"
+      vim.fn.writefile({ "one", "two", "three" }, file)
+      vim.cmd("edit " .. vim.fn.fnameescape(file))
+      local fbuf = vim.api.nvim_get_current_buf()
+      lines.render(fbuf, 2, { "a" })
+      lines.release(fbuf)
+      vim.api.nvim_buf_set_lines(fbuf, 0, 1, false, { "ONE" })
+      vim.api.nvim_exec_autocmds("FileChangedShellPost", { buffer = fbuf })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = fbuf })
+      assert.equals(1, #vim.api.nvim_buf_get_extmarks(fbuf, lines.ns, 0, -1, {}))
+      lines.clear(fbuf)
+      vim.api.nvim_buf_delete(fbuf, { force = true })
+      vim.fn.delete(file)
+    end)
+
+    it("does nothing to the lines of another buffer", function()
+      config.setup({ inline = { linger_ms = false } })
+      local other = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(other, 0, -1, false, { "x", "y" })
+      lines.render(buf, 2, { "a" })
+      lines.render(other, 1, { "b" })
+      lines.release(other)
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE" })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_false(gone())
+      vim.api.nvim_buf_delete(other, { force = true })
+    end)
+
+    -- TextChanged comes from the main loop, which a spec runs inside of, so this
+    -- runs a Neovim of its own, and reads what it found.
+    it("is taken down by keys you type, and not by a write before it", function()
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir, "p")
+      local out, script = dir .. "/out.json", dir .. "/script.lua"
+      vim.fn.writefile(
+        vim.split(
+          ([[
+          local config = require("floating-claude.config")
+          local lines = require("floating-claude.inline.lines")
+          config.setup({ inline = { linger_ms = false } })
+          local buf = vim.api.nvim_get_current_buf()
+          vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two", "three" })
+          local seen = {}
+          local function note(label)
+            seen[label] = #vim.api.nvim_buf_get_extmarks(buf, lines.ns, 0, -1, {}) > 0
+          end
+          local steps = {
+            function()
+              lines.render(buf, 1, { "a" })
+              vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "THREE" })
+              lines.release(buf)
+            end,
+            function() note("after the write"); vim.api.nvim_feedkeys("x", "t", false) end,
+            function() note("after x") end,
+            function()
+              lines.render(buf, 1, { "a" })
+              lines.release(buf)
+              vim.api.nvim_feedkeys("iy", "t", false)
+            end,
+            function() note("after iy"); vim.cmd("stopinsert") end,
+          }
+          local at = 0
+          local function step()
+            at = at + 1
+            if steps[at] then
+              steps[at]()
+              vim.defer_fn(step, 150)
+              return
+            end
+            local f = assert(io.open(OUT, "w"))
+            f:write(vim.json.encode(seen))
+            f:close()
+            vim.cmd("qa!")
+          end
+          vim.defer_fn(step, 100)
+        ]]):gsub("OUT", vim.inspect(out)),
+          "\n"
+        ),
+        script
+      )
+      local done = vim
+        .system({
+          vim.v.progpath,
+          "--headless",
+          "--noplugin",
+          "-u",
+          "NONE",
+          "-c",
+          "set runtimepath^=" .. vim.fn.fnameescape(vim.fn.getcwd()),
+          "-c",
+          "luafile " .. script,
+        }, { text = true })
+        :wait(30000)
+      assert.equals(0, done.code, done.stderr)
+      local seen = vim.json.decode(table.concat(vim.fn.readfile(out), "\n"))
+      vim.fn.delete(dir, "rf")
+      assert.is_true(seen["after the write"])
+      assert.is_false(seen["after x"])
+      assert.is_false(seen["after iy"])
     end)
   end)
 

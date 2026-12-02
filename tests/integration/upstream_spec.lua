@@ -114,14 +114,6 @@ describe("upstream claudecode.nvim", function()
   end)
 end)
 
--- parser.lua asks two questions about a diff -- does a proposed buffer exist,
--- and is one on screen -- and the split is only worth its weight because of how
--- upstream ends a denied diff. So drive a real one and watch what it leaves.
---
--- This reaches for diff._setup_blocking_diff, an internal: the public
--- open_diff_blocking wants a coroutine and the MCP deferred-response plumbing
--- around it. A rename would break this spec, which is the kind of news the
--- Compat workflow is for.
 -- Inline mode counts what claudecode.nvim puts into Claude's box as typed, by
 -- wrapping two of its functions (inline/send.lua): renamed, they would go
 -- unwrapped without a word, and an @-mention would be taken for Claude's
@@ -163,6 +155,14 @@ describe("claudecode.nvim's sends", function()
   end)
 end)
 
+-- parser.lua asks two questions about a diff -- does a proposed buffer exist,
+-- and is one on screen -- and the split is only worth its weight because of how
+-- upstream ends a denied diff. So drive a real one and watch what it leaves.
+--
+-- This reaches for diff._setup_blocking_diff, an internal: the public
+-- open_diff_blocking wants a coroutine and the MCP deferred-response plumbing
+-- around it. A rename would break this spec, which is the kind of news the
+-- Compat workflow is for.
 describe("a denied diff", function()
   local diff = require("claudecode.diff")
   local target, proposed, resolution

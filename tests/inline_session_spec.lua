@@ -19,6 +19,8 @@ local state = require("floating-claude.state")
 local DRAFT = "Claude's prompt has a draft · <CR> to open Claude"
 local ASKING = "Claude is asking you something · <CR> to open Claude"
 local EXITED = "Claude exited · start it with :ClaudeCode"
+local WAITING = "waiting for Claude to finish · :FloatingClaudeInline clear cancels"
+local STARTING = "waiting for Claude to start · :FloatingClaudeInline clear cancels"
 
 -- The extmark's row, and what the lines say.
 local function shown(buf)
@@ -40,7 +42,7 @@ end
 describe("inline session mode", function()
   local file, buf, claude
   local pasted, notes, opened, submit_text, restored, started
-  local clock, ticks, working, box
+  local clock, ticks, working, box, box_seen
   local saved = {}
 
   local function stub(tbl, name, fn)
@@ -136,6 +138,11 @@ describe("inline session mode", function()
     end)
     stub(parser, "input_draft", function()
       return box
+    end)
+    -- Claude has drawn its input box by now, unless a spec says it is starting.
+    box_seen = true
+    stub(send, "box_seen", function()
+      return box_seen
     end)
     stub(parser, "status", function()
       ticks = ticks + 1
@@ -277,7 +284,10 @@ describe("inline session mode", function()
     it("sends at once to an idle session: one paste of the mention and the instruction", function()
       ask("add a retry")
       assert.same({
-        { state.jobid, "@" .. vim.fn.fnamemodify(file, ":.") .. "#L2-4 add a retry" },
+        {
+          state.jobid,
+          "@" .. vim.fn.fnamemodify(file, ":.") .. "#L2-4 " .. request.FRAME .. "add a retry",
+        },
       }, pasted)
       assert.same({}, notes)
     end)
@@ -301,21 +311,21 @@ describe("inline session mode", function()
       it("is relative to the directory Claude was started in", function()
         state.cwd = dir
         ask("add a retry")
-        assert.equals("@net.lua#L2-4 add a retry", prompt_of())
+        assert.equals("@net.lua#L2-4 " .. request.FRAME .. "add a retry", prompt_of())
       end)
 
       it("is so whatever :lcd has made Neovim's", function()
         state.cwd = dir
         vim.cmd("lcd " .. vim.fn.fnameescape(elsewhere))
         ask("add a retry")
-        assert.equals("@net.lua#L2-4 add a retry", prompt_of())
+        assert.equals("@net.lua#L2-4 " .. request.FRAME .. "add a retry", prompt_of())
       end)
 
       it("is the full path when the file is outside Claude's directory", function()
         state.cwd = elsewhere
         vim.cmd("lcd " .. vim.fn.fnameescape(dir))
         ask("add a retry")
-        assert.equals("@" .. file .. "#L2-4 add a retry", prompt_of())
+        assert.equals("@" .. file .. "#L2-4 " .. request.FRAME .. "add a retry", prompt_of())
       end)
     end)
 
@@ -340,7 +350,7 @@ describe("inline session mode", function()
       })
       ask("add a retry")
       vim.api.nvim_del_augroup_by_id(group)
-      assert.equals("#L3-5 add a retry", prompt_of():match("#.*$"))
+      assert.equals("#L3-5 " .. request.FRAME .. "add a retry", prompt_of():match("#.*$"))
       local row, items = shown(buf)
       assert.equals(4, row)
       assert.same({ "▸ add a retry" }, items)
@@ -421,7 +431,7 @@ describe("inline session mode", function()
         stub(send, "typed_at", function()
           return typed_when
         end)
-        stub(send, "clear_typed_if_empty", function(draft)
+        stub(send, "note_box", function(draft)
           table.insert(cleared, draft)
         end)
       end)
@@ -474,6 +484,61 @@ describe("inline session mode", function()
       end)
     end)
 
+    -- A stray key after a turn -- an arrow, Ctrl-C -- leaves Claude's
+    -- suggestion where it was: that is no draft, and must not stop a request.
+    describe("after a key typed into Claude's terminal", function()
+      before_each(function()
+        send.watch_typing(claude)
+      end)
+
+      after_each(function()
+        send.unwatch_typing()
+      end)
+
+      -- A key typed into Claude, with the box holding `before` as it goes in
+      -- and `after` once it has. A paste is the one way a spec can type there,
+      -- and it reads the box the way a key does.
+      local function key(before, after)
+        box = before
+        vim.api.nvim_set_current_buf(claude)
+        vim.paste({ "k" }, -1)
+        vim.api.nvim_set_current_buf(buf)
+        box = after
+        assert.is_true(send.typed())
+      end
+
+      it("sends when the key left Claude's suggestion as it was", function()
+        key("Run the suite", "Run the suite")
+        at(clock + 1000)
+        ask("add a retry")
+        assert.equals(1, #pasted)
+        assert.is_false(send.typed())
+      end)
+
+      it("drops it when the key brought back an earlier prompt", function()
+        key("Run the suite", "an earlier prompt")
+        at(clock + 1000)
+        ask("add a retry")
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", DRAFT }, texts(buf))
+      end)
+
+      it("drops it when you typed text", function()
+        key("Run the suite", "Run the suite, then the linter")
+        at(clock + 1000)
+        ask("add a retry")
+        assert.equals(0, #pasted)
+      end)
+
+      it("does not believe the box a moment after the key, nor forget the key", function()
+        key("Run the suite", "Run the suite")
+        at(clock + 100)
+        ask("add a retry")
+        assert.equals(0, #pasted)
+        assert.is_true(send.typed())
+      end)
+    end)
+
     describe("when Claude is asking you something", function()
       it("drops the request with the question's line, and sends nothing", function()
         permission()
@@ -492,7 +557,87 @@ describe("inline session mode", function()
     end)
   end)
 
-  describe("waiting for Claude to finish · :FloatingClaudeInline clear cancels", function()
+  -- Asked the moment Claude starts, before it has drawn its input box: there is
+  -- nothing to paste into yet, and nothing typed either.
+  describe("waiting for Claude to start", function()
+    before_each(function()
+      box, box_seen = nil, false
+    end)
+
+    -- The box comes up, as the next look at the screen finds it.
+    local function box_drawn(text)
+      box, box_seen = text or "", true
+    end
+
+    it("holds the request, saying so, and sends it once the box is drawn", function()
+      ask("add a retry")
+      assert.equals(0, #pasted)
+      assert.same({ "▸ add a retry", STARTING }, texts(buf))
+      assert.same({}, notes)
+      assert.is_true(session.inline_active())
+      next_tick()
+      assert.equals(0, #pasted)
+      box_drawn('Try "write a test for parser_spec.lua"')
+      next_tick()
+      assert.equals(1, #pasted)
+      assert.equals(
+        "@" .. vim.fn.fnamemodify(file, ":.") .. "#L2-4 " .. request.FRAME .. "add a retry",
+        prompt_of()
+      )
+      assert.same({ "▸ add a retry" }, texts(buf))
+    end)
+
+    it("holds it with when_busy = send too", function()
+      config.setup({ inline = { when_busy = "send" } })
+      ask("add a retry")
+      assert.equals(0, #pasted)
+      assert.same({ "▸ add a retry", STARTING }, texts(buf))
+      box_drawn()
+      assert.is_true(vim.wait(2000, function()
+        return #pasted == 1
+      end))
+    end)
+
+    it("waits for Claude to finish instead, if the box comes up with Claude at work", function()
+      ask("add a retry")
+      working = true
+      box_drawn()
+      next_tick()
+      next_tick()
+      assert.equals(0, #pasted)
+      assert.same({ "▸ add a retry", WAITING }, texts(buf))
+      working = false
+      next_tick()
+      next_tick()
+      assert.equals(1, #pasted)
+    end)
+
+    it("is dropped, with the draft's line, if you typed one before the box came up", function()
+      stub(send, "typed", function()
+        return true
+      end)
+      ask("add a retry")
+      box_drawn("half a thought")
+      next_tick()
+      assert.equals(0, #pasted)
+      assert.same({ "▸ add a retry", DRAFT }, texts(buf))
+      assert.is_false(session.inline_active())
+    end)
+
+    it("ends as failed if Claude exits before it is up", function()
+      ask("add a retry")
+      vim.api.nvim_buf_delete(claude, { force = true })
+      -- The tick finds Claude gone before it looks at the screen.
+      assert.is_true(vim.wait(2000, function()
+        return not session.inline_active()
+      end))
+      assert.equals(0, #pasted)
+      assert.same({ "▸ add a retry", EXITED }, texts(buf))
+      assert.is_false(session.inline_active())
+    end)
+  end)
+
+  describe("waiting for Claude to finish", function()
     it("holds a request while Claude works, and sends it after the Stop", function()
       turn_ahead()
       ask("add a retry")
@@ -509,7 +654,10 @@ describe("inline session mode", function()
 
       session.inject({ event = "Stop", at = clock, message = "Done ahead." })
       assert.equals(1, #pasted)
-      assert.equals("@" .. vim.fn.fnamemodify(file, ":.") .. "#L2-4 add a retry", prompt_of())
+      assert.equals(
+        "@" .. vim.fn.fnamemodify(file, ":.") .. "#L2-4 " .. request.FRAME .. "add a retry",
+        prompt_of()
+      )
       assert.same({ "▸ add a retry" }, texts(buf))
       assert.is_true(session.inline_active())
     end)
@@ -825,6 +973,153 @@ describe("inline session mode", function()
       inline.clear(other)
       vim.api.nvim_buf_delete(other, { force = true })
       assert.is_true(session.inline_active())
+    end)
+  end)
+
+  -- Once nothing is left for the lines to show -- the request over, and no
+  -- diff of it in your window -- they go after inline.linger_ms, or at your
+  -- first change to the buffer.
+  describe("the lines, once the request is over", function()
+    local diff = require("floating-claude.inline.diff")
+    local begun, diff_open, other
+
+    before_each(function()
+      begun, diff_open, other = nil, false, nil
+      stub(diff, "begin", function(c)
+        begun = c
+      end)
+      stub(diff, "active", function(b)
+        return diff_open and (b == nil or b == buf)
+      end)
+    end)
+
+    after_each(function()
+      if other and vim.api.nvim_buf_is_valid(other) then
+        pcall(inline.clear, other)
+        vim.api.nvim_buf_delete(other, { force = true })
+      end
+    end)
+
+    local function gone()
+      return shown(buf) == nil
+    end
+
+    -- The buffer changed, as by you: TextChanged comes from the main loop,
+    -- which a spec runs inside of, so it is fired here.
+    local function edit()
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE" })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+    end
+
+    local function over()
+      ask("add a retry")
+      session.inject(submitted())
+      session.inject({ event = "Stop", at = clock, message = "Added a retry." })
+    end
+
+    it("go after inline.linger_ms", function()
+      config.setup({ inline = { linger_ms = 30 } })
+      over()
+      assert.same({ "▸ add a retry", "Claude: Added a retry." }, texts(buf))
+      assert.is_true(vim.wait(1000, gone, 10))
+    end)
+
+    it("stay with linger_ms = false", function()
+      config.setup({ inline = { linger_ms = false } })
+      over()
+      assert.is_false(vim.wait(150, gone, 10))
+    end)
+
+    it("stay while the request is in flight, however long", function()
+      config.setup({ inline = { linger_ms = 30 } })
+      ask("add a retry")
+      session.inject(submitted())
+      assert.is_false(vim.wait(150, gone, 10))
+      edit()
+      assert.is_false(gone())
+    end)
+
+    it("stay while a request waits for Claude to finish", function()
+      config.setup({ inline = { linger_ms = 30 } })
+      turn_ahead()
+      ask("add a retry")
+      assert.is_false(vim.wait(150, gone, 10))
+    end)
+
+    it("go at your first change once the turn is over, and not before", function()
+      config.setup({ inline = { linger_ms = false } })
+      ask("add a retry")
+      session.inject(submitted())
+      edit()
+      assert.is_false(gone())
+      session.inject({ event = "Stop", at = clock, message = "Added a retry." })
+      assert.is_false(gone())
+      edit()
+      assert.is_true(gone())
+    end)
+
+    it("go the same way after a request that was dropped", function()
+      config.setup({ inline = { linger_ms = false } })
+      box = "half a thought"
+      stub(send, "typed", function()
+        return true
+      end)
+      ask("add a retry")
+      assert.same({ "▸ add a retry", DRAFT }, texts(buf))
+      edit()
+      assert.is_true(gone())
+    end)
+
+    it("stay while the request's diff is open in your window, and go once it closes", function()
+      config.setup({ inline = { linger_ms = 30 } })
+      ask("add a retry")
+      session.inject(submitted())
+      assert.is_not_nil(begun)
+      diff_open = true
+      session.inject({ event = "Stop", at = clock, message = "Added a retry." })
+      assert.is_false(vim.wait(150, gone, 10))
+      edit()
+      assert.is_false(gone())
+      -- Answered: the file is reloaded under the lines, which are hung again.
+      diff_open = false
+      vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "TWO" })
+      begun.on_change()
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_false(gone(), "the reload was taken for a change of yours")
+      assert.is_true(vim.wait(1000, gone, 10))
+    end)
+
+    it("go once a diff closes after a later request in another buffer has begun", function()
+      config.setup({ inline = { linger_ms = false } })
+      ask("add a retry")
+      session.inject(submitted())
+      diff_open = true
+      session.inject({ event = "Stop", at = clock, message = "Added a retry." })
+      local first = begun
+
+      local other_file = vim.fn.fnamemodify(file, ":h") .. "/other.lua"
+      vim.fn.writefile({ "a", "b" }, other_file)
+      vim.cmd("edit " .. vim.fn.fnameescape(other_file))
+      other = vim.api.nvim_get_current_buf()
+      inline.ask({ line1 = 1, line2 = 1, mode = "session" })
+      assert.equals(2, #pasted)
+
+      diff_open = false
+      first.on_change()
+      edit()
+      assert.is_true(gone())
+      assert.is_not_nil(vim.api.nvim_buf_get_extmarks(other, lines.ns, 0, -1, {})[1])
+    end)
+
+    it("are held again by the next request in the buffer", function()
+      config.setup({ inline = { linger_ms = 50 } })
+      over()
+      turn_ahead()
+      ask("and a timeout")
+      assert.same({ "▸ and a timeout", WAITING }, texts(buf))
+      assert.is_false(vim.wait(200, gone, 10))
+      edit()
+      assert.is_false(gone())
     end)
   end)
 
