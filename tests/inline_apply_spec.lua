@@ -1222,6 +1222,58 @@ describe("inline headless request", function()
       wait_line("Claude: headless")
     end)
 
+    describe("with no session to take it (inline.fallback)", function()
+      local NO_SESSION = "no Claude session · asked a separate claude -p"
+
+      before_each(function()
+        config.setup({ inline = { mode = "session", headless = { cmd = FAKE } } })
+      end)
+
+      it("goes to a claude -p when asked on the key, and says why", function()
+        vim.fn.setenv("FAKE_CLAUDE", vim.json.encode({ events = { "ANSWER\nfell back" } }))
+        submit_text = "what is this"
+        inline.ask({ line1 = 2, line2 = 4 })
+        wait_line("Claude: fell back")
+        assert.same({ "▸ what is this", "Claude: fell back", NO_SESSION }, texts())
+        assert.same({}, notes)
+      end)
+
+      it("lands an edit as a review, as :FloatingClaudeInline headless does", function()
+        vim.fn.setenv("FAKE_CLAUDE", vim.json.encode({ events = { "EDIT\nnew line" } }))
+        submit_text = "make it new"
+        inline.ask({ line1 = 2, line2 = 4 })
+        wait_line(KEYS_HINT)
+        assert.same(ORIGINAL, text_of(buf))
+        assert.same({ "▸ make it new", KEYS_HINT, NO_SESSION }, texts())
+        keys("<leader>aa")
+        assert.same({ "one", "new line", "five" }, text_of(buf))
+        vim.cmd("normal! u")
+      end)
+
+      it("is refused, with the reason, when session mode was asked for", function()
+        submit_text = "what is this"
+        inline.ask({ line1 = 2, line2 = 4, mode = "session" })
+        assert.same(
+          { { "Claude isn't running · start it with :ClaudeCode", vim.log.levels.WARN } },
+          notes
+        )
+        assert.equals(0, opened)
+        assert.is_nil(shown())
+      end)
+
+      it("is refused, with the reason, with fallback = false", function()
+        config.setup({ inline = { fallback = false, headless = { cmd = FAKE } } })
+        submit_text = "what is this"
+        inline.ask({ line1 = 2, line2 = 4 })
+        assert.same(
+          { { "Claude isn't running · start it with :ClaudeCode", vim.log.levels.WARN } },
+          notes
+        )
+        assert.equals(0, opened)
+        assert.is_nil(shown())
+      end)
+    end)
+
     it("needs no Claude in the float, no hooks and no claudecode.nvim", function()
       assert.is_false(require("floating-claude").is_running())
       ask("what is this", { events = { "ANSWER\nfine" } })

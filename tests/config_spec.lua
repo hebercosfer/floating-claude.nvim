@@ -52,6 +52,11 @@ describe("config", function()
       assert.is_true(inline.diff_in_window)
     end)
 
+    it("asks a claude -p when there is no session to ask, and lets that be turned off", function()
+      assert.equals("headless", config.setup({}).inline.fallback)
+      assert.is_false(config.setup({ inline = { fallback = false } }).inline.fallback)
+    end)
+
     it("defaults the headless process to claude, reviewing what it proposes", function()
       local headless = config.setup({}).inline.headless
       assert.same({ "claude" }, headless.cmd)

@@ -93,9 +93,11 @@ links to `DiagnosticVirtualTextInfo` so they do not read as comments;
 
 Claude reads the file on disk, so a modified buffer is written (`:update`)
 before the request goes; if it cannot be written, the request stops and says
-why. Inline mode does not start Claude: with none running, it says so. One
-request runs at a time, and asking again about the same lines is just another
-request in the same conversation, so Claude has the earlier one.
+why. Inline mode does not start Claude. With none running, or none heard through
+its hooks, a request on the key is asked of a `claude -p` of its own instead,
+and the lines say so (see [When there is no session](#when-there-is-no-session)).
+One request runs at a time, and asking again about the same lines is just
+another request in the same conversation, so Claude has the earlier one.
 
 When Claude edits the file, its diff opens in **your** window, unified, with the
 cursor on the change — you asked from there, and a tab of its own would take you
@@ -228,6 +230,36 @@ cancels a request in flight, and rejects a review that is waiting; so does
 starting another request in the same buffer, and quitting Neovim stops the
 process.
 
+### When there is no session
+
+With `inline.mode = "session"`, a request needs a Claude in the float that is
+heard through its hooks. When there is none — Claude is not running, or it is
+running but not heard through its hooks — `inline.fallback = "headless"` (the
+default) asks that one request of a `claude -p` of its own instead, exactly as
+`:FloatingClaudeInline headless` would, rather than refusing. The lines say why,
+as their last line, so it is the first the `inline.lines` cap cuts, not the
+instruction or what Claude says:
+
+```
+    ┊ ▸ what does this return?
+    ┊ Claude: The body of the response, or an error if the request fails.
+    ┊ no Claude session · asked a separate claude -p
+```
+
+(`Claude isn't heard through its hooks · asked a separate claude -p` when Claude
+is running but not heard.) It is decided for each request, when the input opens
+and again when you submit it, so the next request goes to the session once
+Claude is back. Being asked of a `claude -p`, it has none of the session's
+context and none of its tools: see [Headless mode](#headless-mode).
+
+Only a request that went to the session by `inline.mode` falls back.
+`:FloatingClaudeInline session` asks for the session by name, so it still says
+why it cannot go and does not run. So does every other refusal, which is not
+about there being no session: a request already running, a buffer that is not a
+file, a draft in Claude's input, Claude asking you something. `inline.fallback =
+false` turns the fallback off, and the key refuses as `:FloatingClaudeInline
+session` does.
+
 ### What it needs
 
 Session mode needs two things beyond the plugin's own
@@ -237,7 +269,9 @@ only the `claude` command (`inline.headless.cmd`) on your path:
 - **Claude's hooks.** That takes a Claude Code new enough to be heard through
   them, which the [Requirements](#requirements) give, and `hooks.enabled` on. A
   request is followed to the end of its turn by what Claude reports, so without
-  them inline mode refuses to send one and says why, rather than guess.
+  them a session request is not sent, rather than guess: the key asks a
+  `claude -p` instead ([when there is no session](#when-there-is-no-session)),
+  and `:FloatingClaudeInline session` says why it cannot go.
 - **A claudecode.nvim that can open a unified diff for your window.** That is
   feature-detected, not a version check (`compat.unified_diff()`; see
   [Compatibility](#compatibility)). Without it the request still goes, and Claude's
@@ -245,9 +279,10 @@ only the `claude` command (`inline.headless.cmd`) on your path:
   does.
 
 `:checkhealth floating-claude` has an "inline mode" section that says which of
-these you have, what you lose without one — and, with `inline.mode = "headless"`,
-that it is the command that matters and the other two are information — and
-whether the key is mapped.
+these you have, what you lose without one — that a request on the key falls back
+to a `claude -p` without the hooks, or is refused with `inline.fallback = false`;
+and, with `inline.mode = "headless"`, that it is the command that matters and
+the other two are information — and whether the key is mapped.
 
 ### Options
 
@@ -259,6 +294,12 @@ inline = {
   -- running. "headless": a `claude -p` of its own. `:FloatingClaudeInline
   -- session|headless` runs one request the other way.
   mode = "session",
+  -- What a request that would go to the session does when there is none to take
+  -- it: Claude is not running, or is not heard through its hooks. "headless":
+  -- that one request goes to a `claude -p` instead, and the lines say why.
+  -- false: it is refused with the reason, as `:FloatingClaudeInline session`
+  -- always is.
+  fallback = "headless",
   -- What a session request does while Claude is busy. "wait": hold it until Claude's
   -- turn ends, and drop it rather than touch a draft you left in Claude's input
   -- or answer a question Claude is asking. "send": send at once and let Claude
@@ -537,6 +578,7 @@ require("floating-claude").setup({
   inline = {
     enabled = true,
     mode = "session",        -- or "headless": what <leader>ai does
+    fallback = "headless",   -- or false: refuse, rather than ask a claude -p, with no session
     when_busy = "wait",      -- or "send"
     lines = 3,
     linger_ms = 10000,       -- false: the lines stay until cleared
@@ -827,7 +869,9 @@ A [headless](#headless-mode) request goes to Claude, as any question does, and
 carries what it needs to answer: the file name, your selected lines, the lines
 around them and the diagnostics in them, from the buffer as it is. Nothing else
 of your files, and nothing of your settings, goes with it; the process it runs
-has no tools to read more.
+has no tools to read more. A request on the key with no session to take it is a
+headless one too (`inline.fallback`), and the lines say so; `inline.fallback =
+false` refuses it instead.
 
 - **Keys typed into Claude's terminal.** While Claude runs, a `vim.on_key`
   callback is called for every key you press in Neovim. It ignores all of them
