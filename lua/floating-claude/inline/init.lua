@@ -18,6 +18,12 @@
 -- arrives: an answer shows on the lines, an edit lands in the buffer
 -- (headless/apply.lua) as a review to accept or as a stream.
 --
+-- A request that would go to session mode, by `inline.mode` and not by being
+-- asked for it by name, goes to headless mode instead when there is no session
+-- to take it -- Claude is not running, or is not heard through its hooks --
+-- unless `inline.fallback` says otherwise. route() decides, before the input
+-- opens and again at the submit, and the lines say why it went that way.
+--
 -- One request is in flight at a time, across both modes: `current`. It is taken
 -- when a request goes out or waits, and let go when it ends -- whichever way --
 -- or when its lines are cleared. The lines stay after it, and so does a review
@@ -53,12 +59,18 @@ local TICK_MS = 250
 
 local EXITED = "Claude exited · start it with :ClaudeCode"
 
+-- What the lines say of a request that was asked of a `claude -p` because
+-- session mode had no session to take it (inline.fallback).
+local NO_SESSION = "no Claude session · asked a separate claude -p"
+local UNHEARD = "Claude isn't heard through its hooks · asked a separate claude -p"
+
 ---@class floating_claude.InlineContext
 ---@field buf integer the buffer the request is about
 ---@field win integer the window it was asked from
 ---@field first_row integer 0-based first row of the range
 ---@field row integer 0-based last row of the range, where the lines hang from
----@field mode "session"|"headless"
+---@field mode "session"|"headless" where it was asked to go
+---@field explicit boolean whether that was asked for by name, for this request alone
 
 -- The request in flight, and what is following it.
 ---@class floating_claude.InlineRun
@@ -381,33 +393,57 @@ local function acquire(buf, win, req)
   return run
 end
 
--- Why this request cannot go, if it cannot.
----@param mode "session"|"headless"
----@return string|nil
-local function refusal(mode)
-  if current then
-    return "An inline request is already running · " .. request.CANCEL .. " it"
-  end
-  if mode ~= "session" then
-    return nil
-  end
+-- What session mode lacks to take a request now, if anything: why it cannot,
+-- and what the lines say if the request is asked of a `claude -p` instead.
+---@return string|nil why
+---@return string|nil note
+local function session_gap()
   if not require("floating-claude").is_running() then
-    return "Claude isn't running · start it with :ClaudeCode"
+    return "Claude isn't running · start it with :ClaudeCode", NO_SESSION
   end
   if not session.active() then
-    return hooks_needed()
+    return hooks_needed(), UNHEARD
   end
 end
 
--- Whether the request was refused, and said so.
----@param mode "session"|"headless"
----@return boolean
-local function refused(mode)
-  local why = refusal(mode)
-  if why then
-    vim.notify(why, vim.log.levels.WARN)
+-- Where a request goes now: the mode it runs in, with the note the lines carry
+-- if it was sent there for want of a session, or why it cannot go at all.
+---@class floating_claude.InlineRoute
+---@field mode "session"|"headless"|nil nil when the request cannot go
+---@field note string|nil
+---@field why string|nil
+
+---@param ctx floating_claude.InlineContext
+---@return floating_claude.InlineRoute
+local function route(ctx)
+  if current then
+    return { why = "An inline request is already running · " .. request.CANCEL .. " it" }
   end
-  return why ~= nil
+  if ctx.mode ~= "session" then
+    return { mode = "headless" }
+  end
+  local why, note = session_gap()
+  if not why then
+    return { mode = "session" }
+  end
+  -- Asked for the session by name, a request gets it or is told why not. Left
+  -- to `inline.mode`, it goes to a `claude -p` if `inline.fallback` allows.
+  if ctx.explicit or config.options.inline.fallback ~= "headless" then
+    return { why = why }
+  end
+  return { mode = "headless", note = note }
+end
+
+-- Where the request goes, or nil if it cannot, having said why.
+---@param ctx floating_claude.InlineContext
+---@return floating_claude.InlineRoute|nil
+local function routed(ctx)
+  local where = route(ctx)
+  if where.why then
+    vim.notify(where.why, vim.log.levels.WARN)
+    return nil
+  end
+  return where
 end
 
 -- Write the buffer, since Claude reads the file on disk and would otherwise be
@@ -583,7 +619,8 @@ end
 -- Headless mode: a `claude -p` of its own, sent the code in front of you.
 ---@param ctx floating_claude.InlineContext
 ---@param instruction string
-local function start_headless(ctx, instruction)
+---@param note string|nil why it is a request of its own, when session mode could not take it
+local function start_headless(ctx, instruction, note)
   local options = config.options.inline.headless
   local buf = ctx.buf
   -- Before the place is taken: what cannot be built must not leave it held.
@@ -623,6 +660,10 @@ local function start_headless(ctx, instruction)
     end
     if h.outcome then
       table.insert(out, h.outcome)
+    end
+    -- Last, so the cap cuts it before the instruction and Claude's words.
+    if note then
+      table.insert(out, note)
     end
     return out
   end
@@ -830,15 +871,16 @@ end
 ---@param instruction string
 local function submit(ctx, instruction)
   -- Asked again, for the input stayed open while things may have changed.
-  if refused(ctx.mode) then
+  local where = routed(ctx)
+  if not where then
     return
   end
   -- A review this buffer was waiting on is rejected: this request replaces it.
   apply_edit.clear(ctx.buf)
   -- The lines it shows are this request's from here: they stay while it is pending.
   lines.hold(ctx.buf)
-  if ctx.mode == "headless" then
-    start_headless(ctx, instruction)
+  if where.mode == "headless" then
+    start_headless(ctx, instruction, where.note)
   else
     start_session(ctx, instruction)
   end
@@ -847,7 +889,9 @@ end
 --- Open the input under the range, and dispatch what you type.
 ---@param opts { line1: integer, line2: integer, mode: "session"|"headless"|nil }
 ---  `line1`/`line2`: the 1-based lines, as a command's range gives them.
----  `mode`: for this request only; otherwise `inline.mode`.
+---  `mode`: for this request only, and asked for by name: "session" is never
+---  handed to a `claude -p` for want of a session. Otherwise `inline.mode`,
+---  which `inline.fallback` may send to headless.
 function M.ask(opts)
   if not config.options.inline.enabled then
     vim.notify("Inline mode is turned off (inline.enabled = false)", vim.log.levels.INFO)
@@ -859,9 +903,10 @@ function M.ask(opts)
     first_row = math.min(opts.line1, opts.line2) - 1,
     row = math.max(opts.line1, opts.line2) - 1,
     mode = (opts.mode or config.options.inline.mode) == "headless" and "headless" or "session",
+    explicit = opts.mode ~= nil,
   }
   -- Before the input, so you are not asked to type what cannot go.
-  if refused(ctx.mode) then
+  if not routed(ctx) then
     return
   end
   input.open({
