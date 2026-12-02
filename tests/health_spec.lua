@@ -139,10 +139,39 @@ describe("health: inline mode", function()
       health.inline()
       local warn = mentions(lines("warn"), "hooks = false in setup()")
       assert.truthy(warn, "the reason was not given")
-      assert.truthy(warn.msg:find("refuse", 1, true), "what you lose was not said")
+      assert.truthy(warn.msg:find("claude -p", 1, true), "what happens instead was not said")
+      assert.truthy(warn.msg:find("inline.fallback", 1, true), "what decides it was not said")
+      assert.is_nil(warn.msg:find("refuses every", 1, true))
       assert.truthy(warn.advice and #warn.advice > 0, "no way back was given")
       -- The floor is read from compat, never repeated in the section.
       assert.truthy(table.concat(warn.advice, " "):find(compat.minimum.hooks, 1, true))
+    end)
+
+    it(
+      "says a session request is refused, not asked of a claude -p, with fallback = false",
+      function()
+        config.setup({ inline = { fallback = false } })
+        claude_running()
+        session.info = function()
+          return { active = false, reason = "hooks = false in setup()" }
+        end
+        health.inline()
+        local warn = mentions(lines("warn"), "hooks = false in setup()")
+        assert.truthy(warn)
+        assert.truthy(warn.msg:find("refuses every session request", 1, true))
+        assert.is_nil(warn.msg:find("claude -p", 1, true))
+      end
+    )
+
+    it("says the command line still refuses a session request when it falls back", function()
+      claude_running()
+      session.info = function()
+        return { active = false, reason = "hooks = false in setup()" }
+      end
+      health.inline()
+      local warn = mentions(lines("warn"), "hooks = false in setup()")
+      assert.truthy(warn)
+      assert.truthy(warn.msg:find(":FloatingClaudeInline session", 1, true))
     end)
 
     it("asks the CLI when Claude is not running yet, and warns when it is too old", function()
@@ -152,7 +181,7 @@ describe("health: inline mode", function()
       local warn = mentions(lines("warn"), "Claude Code 2.0.0 is older than")
       assert.truthy(warn)
       assert.truthy(warn.msg:find(compat.minimum.hooks, 1, true))
-      assert.truthy(warn.msg:find("refuse", 1, true))
+      assert.truthy(warn.msg:find("claude -p", 1, true))
     end)
 
     it("asks about the command claudecode.nvim launches, not about `claude`", function()
@@ -191,7 +220,7 @@ describe("health: inline mode", function()
       health.inline()
       local warn = mentions(lines("warn"), "--settings")
       assert.truthy(warn, "the command's own --settings was not named")
-      assert.truthy(warn.msg:find("refuse", 1, true))
+      assert.truthy(warn.msg:find("claude -p", 1, true))
       assert.truthy(warn.advice and #warn.advice > 0)
       assert.is_nil(mentions(lines("ok"), "hooks"))
     end)
@@ -323,6 +352,23 @@ describe("health: inline mode", function()
       assert.truthy(info)
       assert.truthy(info.msg:find("not an executable", 1, true))
       assert.truthy(info.msg:find("session mode", 1, true))
+    end)
+
+    it("says the fallback needs it, while inline.fallback is on", function()
+      found.claude = false
+      health.inline()
+      local info = mentions(lines("info"), "`claude`")
+      assert.truthy(info)
+      assert.truthy(info.msg:find("inline.fallback", 1, true))
+    end)
+
+    it("leaves the fallback out of it with fallback = false", function()
+      config.setup({ inline = { fallback = false } })
+      found.claude = false
+      health.inline()
+      local info = mentions(lines("info"), "`claude`")
+      assert.truthy(info)
+      assert.is_nil(info.msg:find("inline.fallback", 1, true))
     end)
 
     it("says it can run, in the default mode, as information", function()

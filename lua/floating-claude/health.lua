@@ -37,6 +37,9 @@ function M.inline(cmd, cli)
 
   -- The command a headless request runs ------------------------------------------
   local headless = options.mode == "headless"
+  -- Whether a request on the key that session mode cannot take goes to a
+  -- `claude -p` instead of being refused. In headless mode there is no such request.
+  local fallback = not headless and options.fallback == "headless"
   local name = type(options.headless.cmd) == "table" and options.headless.cmd[1] or nil
   if name and vim.fn.executable(name) == 1 then
     local msg = ("`%s` is an executable, so `:FloatingClaudeInline headless` can run a request"):format(
@@ -58,7 +61,10 @@ function M.inline(cmd, cli)
     if headless then
       health.warn(msg .. '; with inline.mode = "headless" every request on the key fails', advice)
     else
-      health.info(msg .. " (session mode, the default, does not need it)")
+      local also = fallback
+          and ", but inline.fallback runs a request this way when there is no session"
+        or ""
+      health.info(msg .. " (session mode, the default, does not need it" .. also .. ")")
     end
   end
 
@@ -73,10 +79,11 @@ function M.inline(cmd, cli)
 
   -- Claude's hooks ---------------------------------------------------------------
   local function without_hooks(why)
+    local lost = fallback
+        and "so a request on the key is asked of a separate `claude -p` (inline.fallback) until it is, and `:FloatingClaudeInline session` refuses"
+      or "so inline mode refuses every session request until it is"
     warn(
-      ("Claude is not heard through its hooks (%s), so inline mode refuses every session request until it is"):format(
-        why or "no reason given"
-      ),
+      ("Claude is not heard through its hooks (%s), %s"):format(why or "no reason given", lost),
       {
         ("Use Claude Code %s or newer, leave hooks on (not `hooks = false`), start claude without a --settings of your own, then restart Claude"):format(
           compat.minimum.hooks
