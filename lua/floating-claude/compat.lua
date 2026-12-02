@@ -150,7 +150,25 @@ function M.unified_diff()
   return ok_diff and type(cc_diff) == "table" and type(cc_diff._get_active_diffs) == "function"
 end
 
---- The command claudecode.nvim launches ("claude", "claude --resume", a path).
+--- Expand a leading `~` in the command's binary, as a shell would. claudecode.nvim
+--- hands `terminal_cmd` over as written -- the README documents
+--- "~/.claude/local/claude" -- but neither vim.system nor jobstart expands it
+--- when given an argv. Only a bare `~` or `~/...` counts; the rest of the word
+--- is left alone.
+---@param word string
+---@return string
+function M.expand_home(word)
+  if word == "~" or word:sub(1, 2) == "~/" then
+    local home = vim.uv.os_homedir()
+    if home then
+      return home .. word:sub(2)
+    end
+  end
+  return word
+end
+
+--- The command claudecode.nvim launches ("claude", "claude --resume", a path),
+--- with its `~` expanded.
 ---@param cmd_string string|nil
 ---@return string|nil
 local function cli_binary(cmd_string)
@@ -158,7 +176,7 @@ local function cli_binary(cmd_string)
     return nil
   end
   local bin = vim.split(vim.trim(cmd_string), "%s+")[1]
-  return bin ~= "" and bin or nil
+  return bin ~= "" and M.expand_home(bin) or nil
 end
 
 --- `claude --version` prints "2.1.220 (Claude Code)".
