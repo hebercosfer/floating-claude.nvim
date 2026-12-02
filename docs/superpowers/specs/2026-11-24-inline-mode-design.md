@@ -584,7 +584,7 @@ mention whose range runs past the end of the file, and a path with spaces.
 
 ## After the first hand test
 
-The first try in a real Neovim led to five changes. Each one stands over what
+The first try in a real Neovim led to six changes. Each one stands over what
 the sections above say.
 
 - **A. The prompt is framed.** Inside a session already about something else,
@@ -618,6 +618,19 @@ the sections above say.
   after the last key never forgets the typing, whoever reads the box, because
   the screen may not show the key yet. A read at a `Stop` only remembers and
   never forgets: a draft's first key can land a few ms before it.
+- **F. No session, no refusal.** The key, with Claude not running or not heard
+  through its hooks, used to say so and stop. `inline.fallback` (default
+  `"headless"`; `false` keeps the refusal) now asks that one request of a
+  `claude -p`, exactly as `:FloatingClaudeInline headless` would, and the lines
+  say why in a note item after the instruction and Claude's words, so the
+  `inline.lines` cap cuts it first (`no Claude session · asked a separate
+  claude -p`, or `Claude isn't heard through its hooks · asked a separate
+  claude -p`). `route()` decides it before the input opens and again at the
+  submit, from what is true then. Only a request that went to the session by
+  `inline.mode` falls back: `:FloatingClaudeInline session` asks for the session
+  by name and still refuses, and the other refusals (a request running, a
+  buffer that is not a file, a draft, Claude asking) are not about there being
+  no session, so they stand.
 
 **Nothing pending** means the request has ended, no headless review waits for
 accept or reject, and no diff of the request is open in the window it was

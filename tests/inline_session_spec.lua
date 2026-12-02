@@ -21,6 +21,9 @@ local ASKING = "Claude is asking you something · <CR> to open Claude"
 local EXITED = "Claude exited · start it with :ClaudeCode"
 local WAITING = "waiting for Claude to finish · :FloatingClaudeInline clear cancels"
 local STARTING = "waiting for Claude to start · :FloatingClaudeInline clear cancels"
+local THINKING = "thinking… · :FloatingClaudeInline clear cancels"
+local NO_SESSION = "no Claude session · asked a separate claude -p"
+local NOT_HEARD = "Claude isn't heard through its hooks · asked a separate claude -p"
 
 -- The extmark's row, and what the lines say.
 local function shown(buf)
@@ -41,7 +44,7 @@ end
 
 describe("inline session mode", function()
   local file, buf, claude
-  local pasted, notes, opened, submit_text, restored, started
+  local pasted, notes, opened, submit_text, restored, started, starts
   local clock, ticks, working, box, box_seen
   local saved = {}
 
@@ -58,6 +61,12 @@ describe("inline session mode", function()
   local function ask(text, line1, line2, mode)
     submit_text = text
     inline.ask({ line1 = line1 or 2, line2 = line2 or 4, mode = mode or "session" })
+  end
+
+  -- What <leader>ai does: no mode is asked for, so `inline.mode` decides.
+  local function key(text, line1, line2)
+    submit_text = text
+    inline.ask({ line1 = line1 or 2, line2 = line2 or 4 })
   end
 
   local function prompt_of(n)
@@ -124,10 +133,11 @@ describe("inline session mode", function()
     stub(send, "paste", function(job, text)
       table.insert(pasted, { job, text })
     end)
-    started = 0
+    started, starts = 0, {}
     -- A headless request is a process; these specs are about sessions.
-    stub(process, "start", function()
+    stub(process, "start", function(opts)
       started = started + 1
+      table.insert(starts, opts)
       return { stop = function() end }
     end)
     stub(input, "open", function(opts)
@@ -277,6 +287,343 @@ describe("inline session mode", function()
         { "▸ add a retry", "thinking… · :FloatingClaudeInline clear cancels" },
         texts(buf)
       )
+    end)
+  end)
+
+  -- <leader>ai with no session to take the request: it is asked of a `claude -p`
+  -- instead (inline.fallback), and the lines say why.
+  describe("falling back to headless", function()
+    -- Claude is running, but is not heard through its hooks.
+    local function unheard()
+      config.setup({ hooks = false })
+      session.prepare({ "claude" }, "claude")
+    end
+
+    local NOT_RUNNING = "Claude isn't running · start it with :ClaudeCode"
+    local HOOKS = "Inline mode needs Claude's hooks: hooks = false in setup()"
+
+    it("is on by default", function()
+      assert.equals("headless", config.options.inline.fallback)
+    end)
+
+    describe("when Claude is not running", function()
+      before_each(function()
+        state.buf = -1
+      end)
+
+      it("asks a claude -p instead, and says why: nothing is pasted", function()
+        key("add a retry")
+        assert.same({}, notes)
+        assert.equals(1, opened)
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NO_SESSION }, texts(buf))
+        -- A process of its own, with no place in the session's.
+        assert.is_false(session.inline_active())
+      end)
+
+      it("runs the request exactly as :FloatingClaudeInline headless does", function()
+        key("add a retry")
+        local fell = starts[1]
+        inline.clear(buf)
+        notes, starts = {}, {}
+        ask("add a retry", 2, 4, "headless")
+        assert.equals(1, #starts)
+        assert.same(starts[1].cmd, fell.cmd)
+        assert.same(starts[1].prompt, fell.prompt)
+        assert.same(starts[1].system, fell.system)
+        assert.is_truthy(fell.prompt:find("add a retry", 1, true))
+        -- And the explicit one has no reason to give.
+        assert.same({ "▸ add a retry", THINKING }, texts(buf))
+      end)
+
+      it(
+        "shows the note after the instruction and Claude's words, where the cap cuts it first",
+        function()
+          key("what does this return?")
+          starts[1].on_delta("ANSWER\nThe body of the response.")
+          starts[1].on_done()
+          assert.same({
+            "▸ what does this return?",
+            "Claude: The body of the response.",
+            NO_SESSION,
+          }, texts(buf))
+
+          config.setup({ inline = { lines = 2 } })
+          inline.clear(buf)
+          key("what does this return?")
+          starts[2].on_delta("ANSWER\nThe body of the response.")
+          starts[2].on_done()
+          assert.same(
+            { "▸ what does this return?", "Claude: The body of the response." },
+            texts(buf)
+          )
+        end
+      )
+
+      it("keeps the instruction when only one line is allowed", function()
+        config.setup({ inline = { lines = 1 } })
+        key("add a retry")
+        assert.same({ "▸ add a retry" }, texts(buf))
+      end)
+
+      it("keeps a review's keys, with the note last", function()
+        key("add a retry")
+        starts[1].on_delta("EDIT\nnew line")
+        starts[1].on_done()
+        assert.same({
+          "▸ add a retry",
+          "accept <leader>aa · reject <leader>ad",
+          NO_SESSION,
+        }, texts(buf))
+      end)
+
+      it(
+        "is used for the one request: the next, with Claude running, goes to the session",
+        function()
+          key("add a retry")
+          starts[1].on_done()
+          state.buf = claude
+          notes = {}
+          key("and a timeout")
+          assert.equals(1, #pasted)
+          assert.equals(1, started)
+          assert.equals("▸ and a timeout", texts(buf)[1])
+          assert.is_false(vim.tbl_contains(texts(buf), NO_SESSION))
+          assert.is_true(session.inline_active())
+        end
+      )
+
+      it("does not say so for a request asked for headless", function()
+        ask("add a retry", 2, 4, "headless")
+        assert.same({ "▸ add a retry", THINKING }, texts(buf))
+      end)
+    end)
+
+    describe("when Claude is not heard through its hooks", function()
+      it("asks a claude -p instead, and says why: nothing is pasted", function()
+        unheard()
+        key("add a retry")
+        assert.same({}, notes)
+        assert.equals(1, opened)
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NOT_HEARD }, texts(buf))
+        assert.is_false(session.inline_active())
+      end)
+
+      it("says so when the CLI is too old, the same way", function()
+        config.setup({})
+        session.prepare({ "claude" }, "claude --settings /tmp/mine.json")
+        key("add a retry")
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NOT_HEARD }, texts(buf))
+      end)
+    end)
+
+    describe("with fallback = false", function()
+      before_each(function()
+        config.setup({ inline = { fallback = false } })
+      end)
+
+      it("refuses when Claude is not running, as before the option", function()
+        state.buf = -1
+        key("add a retry")
+        assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+        assert.equals(0, opened)
+        assert.equals(0, started)
+        assert.equals(0, #pasted)
+        assert.is_nil(shown(buf))
+      end)
+
+      it("refuses when Claude is not heard through its hooks, as before the option", function()
+        config.setup({ hooks = false, inline = { fallback = false } })
+        session.prepare({ "claude" }, "claude")
+        key("add a retry")
+        assert.same({ { HOOKS, vim.log.levels.WARN } }, notes)
+        assert.equals(0, opened)
+        assert.equals(0, started)
+        assert.is_nil(shown(buf))
+      end)
+
+      it("refuses at the submit too", function()
+        local on_submit
+        stub(input, "open", function(opts)
+          on_submit = opts.on_submit
+        end)
+        key(nil)
+        state.buf = -1
+        on_submit("add a retry")
+        assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+        assert.equals(0, started)
+        assert.equals(0, #pasted)
+      end)
+    end)
+
+    describe("when session mode was asked for", function()
+      it("still refuses when Claude is not running", function()
+        assert.equals("headless", config.options.inline.fallback)
+        state.buf = -1
+        inline.ask({ line1 = 2, line2 = 4, mode = "session" })
+        assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+        assert.equals(0, opened)
+        assert.equals(0, started)
+        assert.is_nil(shown(buf))
+      end)
+
+      it("still refuses when Claude is not heard through its hooks", function()
+        unheard()
+        inline.ask({ line1 = 2, line2 = 4, mode = "session" })
+        assert.same({ { HOOKS, vim.log.levels.WARN } }, notes)
+        assert.equals(0, opened)
+        assert.equals(0, started)
+        assert.is_nil(shown(buf))
+      end)
+
+      it("refuses at the submit too, whatever the option says", function()
+        local on_submit
+        stub(input, "open", function(opts)
+          on_submit = opts.on_submit
+        end)
+        inline.ask({ line1 = 2, line2 = 4, mode = "session" })
+        state.buf = -1
+        on_submit("add a retry")
+        assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+        assert.equals(0, started)
+        assert.equals(0, #pasted)
+      end)
+    end)
+
+    describe("at the submit, which asks again", function()
+      local on_submit
+
+      before_each(function()
+        stub(input, "open", function(opts)
+          opened = opened + 1
+          on_submit = opts.on_submit
+        end)
+      end)
+
+      it("falls back when Claude went away while the input was open", function()
+        key(nil)
+        assert.equals(1, opened)
+        state.buf = -1
+        on_submit("add a retry")
+        assert.same({}, notes)
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NO_SESSION }, texts(buf))
+      end)
+
+      it("falls back when it stopped being heard while the input was open", function()
+        key(nil)
+        unheard()
+        on_submit("add a retry")
+        assert.same({}, notes)
+        assert.equals(1, started)
+        assert.same({ "▸ add a retry", THINKING, NOT_HEARD }, texts(buf))
+      end)
+
+      it("goes to the session when Claude came back while the input was open", function()
+        state.buf = -1
+        key(nil)
+        assert.equals(1, opened)
+        state.buf = claude
+        on_submit("add a retry")
+        assert.same({}, notes)
+        assert.equals(0, started)
+        assert.equals(1, #pasted)
+        assert.is_true(session.inline_active())
+      end)
+    end)
+
+    describe("the other refusals", function()
+      it("still refuse while a session request is running", function()
+        key("add a retry")
+        assert.equals(1, #pasted)
+        state.buf = -1
+        notes, opened = {}, 0
+        key("and a timeout")
+        assert.same({
+          {
+            "An inline request is already running · :FloatingClaudeInline clear cancels it",
+            vim.log.levels.WARN,
+          },
+        }, notes)
+        assert.equals(0, opened)
+        assert.equals(0, started)
+      end)
+
+      it("still refuse while a fallback request is running", function()
+        state.buf = -1
+        key("add a retry")
+        assert.equals(1, started)
+        notes, opened = {}, 0
+        key("and a timeout")
+        assert.same({
+          {
+            "An inline request is already running · :FloatingClaudeInline clear cancels it",
+            vim.log.levels.WARN,
+          },
+        }, notes)
+        assert.equals(0, opened)
+        assert.equals(1, started)
+        assert.same({ "▸ add a retry", THINKING, NO_SESSION }, texts(buf))
+      end)
+
+      it("still refuse at the submit when a request began while the input was open", function()
+        local submits = {}
+        stub(input, "open", function(opts)
+          table.insert(submits, opts.on_submit)
+        end)
+        state.buf = -1
+        key(nil)
+        inline.ask({ line1 = 2, line2 = 4, mode = "headless" })
+        submits[2]("add a retry")
+        assert.equals(1, started)
+        notes = {}
+        submits[1]("and a timeout")
+        assert.same({
+          {
+            "An inline request is already running · :FloatingClaudeInline clear cancels it",
+            vim.log.levels.WARN,
+          },
+        }, notes)
+        assert.equals(1, started)
+      end)
+
+      it("still say a buffer that is not a file is no place for a request to Claude", function()
+        local scratch = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_set_current_buf(scratch)
+        key("add a retry", 1, 1)
+        assert.same({
+          { "Inline mode needs a file: this buffer is not one on disk", vim.log.levels.WARN },
+        }, notes)
+        assert.equals(0, #pasted)
+        assert.equals(0, started)
+        vim.api.nvim_set_current_buf(buf)
+        vim.api.nvim_buf_delete(scratch, { force = true })
+      end)
+
+      it("still drop a request over a draft in Claude's box, not hand it to a claude -p", function()
+        stub(send, "typed", function()
+          return true
+        end)
+        box = "half a thought"
+        key("add a retry")
+        assert.equals(0, #pasted)
+        assert.equals(0, started)
+        assert.same({ "▸ add a retry", DRAFT }, texts(buf))
+      end)
+
+      it("still drop a request while Claude is asking you something", function()
+        permission()
+        key("add a retry")
+        assert.equals(0, #pasted)
+        assert.equals(0, started)
+        assert.same({ "▸ add a retry", ASKING }, texts(buf))
+      end)
     end)
   end)
 

@@ -116,6 +116,13 @@ M.defaults = {
     -- permissions. "headless": a `claude -p` process of its own for that one
     -- request. `:FloatingClaudeInline session|headless` runs one the other way.
     mode = "session",
+    -- What a request that would go to the session does when there is none to
+    -- take it: Claude is not running, or is running but not heard through its
+    -- hooks. "headless": that one request goes to a `claude -p` instead, and
+    -- the lines say why. false: it is refused with the reason, as
+    -- `:FloatingClaudeInline session` always is -- naming the session asks for
+    -- the session.
+    fallback = "headless",
     -- What a session request does while Claude is busy. "wait": hold it until
     -- Claude's turn ends, and drop it rather than touch a draft you left in
     -- Claude's input or answer a question Claude is asking. "send": send at
