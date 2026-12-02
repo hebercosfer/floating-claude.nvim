@@ -281,6 +281,9 @@ function M.spawn(cmd_string, env_table, effective_config, focus)
   else
     cmd_arg = { cmd_string }
   end
+  -- jobstart runs an argv's first word as it is, so "~/.claude/local/claude"
+  -- (as the README configures it) is not found without expanding it here.
+  cmd_arg[1] = require("floating-claude.compat").expand_home(cmd_arg[1])
   -- Heard through its hooks, Claude starts with `--settings <file>` pointing
   -- them at the plugin's listener; otherwise the command is left as it is.
   cmd_arg = session.prepare(cmd_arg, cmd_string)
