@@ -40,7 +40,19 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   Claude's hooks are active, whether claudecode.nvim can show an edit unified in
   your window, and which key is mapped, with what you lose in each case.
 - `FloatingClaudeInline` and `FloatingClaudeInlineAsk` highlight the lines under
-  the code, and the one where Claude asks you something.
+  the code, and the one where Claude asks you something. `FloatingClaudeInline`
+  links to `DiagnosticVirtualTextInfo`, not `Comment`, so the lines do not read
+  as comments; `inline.highlight` names another group to draw them in.
+- The lines under the code go on their own once nothing is left for them to
+  show (the request is over, and no review or diff of it waits for you): after
+  `inline.linger_ms` (10000; `false` keeps them until cleared), or at once at
+  your first change to the buffer. The plugin's own writes, an accepted review,
+  a streamed edit or a reloaded diff, do not count as a change.
+- A session request is typed into Claude as the `@file#L…` mention, one sentence
+  saying it is an inline request about those lines (edit them if it asks for a
+  change, otherwise answer briefly), and the instruction as written. Inside a
+  conversation already about something else, a bare instruction was taken as
+  more of that conversation.
 - Headless inline mode: `inline.mode = "headless"` runs the request in a
   `claude -p` of its own instead of the Claude the float is running, and
   `:FloatingClaudeInline headless` or `session` runs one request the other way.
@@ -76,7 +88,13 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   does.
 - With inline mode on, the plugin notes that you typed or pasted into Claude's
   terminal (never what), and reads Claude's input box off the screen before a
-  request goes, so that it never sends over a draft of yours.
+  request goes, so that it never sends over a draft of yours. It remembers what
+  the box held before you typed (Claude's suggestion, or nothing), so a stray
+  key that left it as it was, an arrow or `Ctrl-C` after a turn, no longer
+  counts as a draft and blocks every request until the next prompt. A prompt
+  brought back, a mention, text typed, or the suggestion taken with `Tab` or
+  the right arrow still does. The middle mouse button, which pastes, counts as
+  typing, and so does a put run by `<C-\><C-o>`.
 
 ### Compatibility
 

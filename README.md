@@ -57,7 +57,7 @@ opens right under the code. Type what you want and press `<CR>`:
 `<C-j>` adds a line instead of sending (so does `<S-CR>`, in a terminal that
 tells it apart from `<CR>`), `<Esc>` leaves insert mode, and `q` or `<Esc>` in
 normal mode cancels. The input closes, and the exchange carries on under the
-code as a few dim lines:
+code as a few lines in a colour of their own:
 
 ```
  12 │ local function fetch(url)
@@ -72,13 +72,24 @@ Your request is typed into the Claude the float is already running, so it joins
 that conversation — its context, tools, permissions and history — and shows in
 the float's transcript as if you had typed it there. That is session mode, the
 default; [headless mode](#headless-mode) starts a `claude -p` of its own for each
-question instead. The lines are
-virtual text, never in your file or its undo history, and they move with the
-code as lines above them come and go. They show what you asked, the tool Claude
-is running and the latest of what it says, up to `inline.lines` of them; when
-Claude asks you something, that question is always among them. `<CR>` on them
-opens the float on Claude's prompt, and `:FloatingClaudeInline clear` takes them
-down.
+question instead. What is typed is the `@file#L12-14` mention, one sentence
+saying this is a request about those lines (edit them if it asks for a change,
+otherwise answer briefly), and your instruction as you wrote it.
+
+The lines are virtual text, never in your file or its undo history, and they
+move with the code as lines above them come and go. They show what you asked,
+the tool Claude is running and the latest of what it says, up to `inline.lines`
+of them; when Claude asks you something, that question is always among them.
+`<CR>` on them opens the float on Claude's prompt, and `:FloatingClaudeInline
+clear` takes them down.
+
+Once nothing is left for them to show — the request is over, and no review or
+diff of it is waiting for you — they go on their own: after `inline.linger_ms`
+(10 seconds; `false` keeps them until cleared), or at once when you start
+changing the buffer. Edits the plugin makes itself, an accepted review or a
+reloaded diff, do not count. They are drawn in `FloatingClaudeInline`, which
+links to `DiagnosticVirtualTextInfo` so they do not read as comments;
+`inline.highlight` names another group to draw them in.
 
 Claude reads the file on disk, so a modified buffer is written (`:update`)
 before the request goes; if it cannot be written, the request stops and says
@@ -100,12 +111,12 @@ away from the code the question was about:
 
 `:w` accepts it and `:ClaudeCodeDiffDeny` rejects it (`<leader>ad` among the
 [default keys](#keys)). The diff is in your own window, so `:q` there closes
-that window, not just the diff. To say "no, and do this instead", `<CR>` on the lines
-opens the float on Claude's own prompt. Once the diff is answered, your window
-has your file back, reloaded, with the cursor where the change landed. A diff for
-another file during the same turn opens where claudecode.nvim puts it, laid out
-unified too (with `inline.diff_layout = false`, in your claudecode.nvim layout
-instead), but is never moved into your window.
+that window, not just the diff. To say "no, and do this instead", `<CR>` on the
+lines opens the float on Claude's own prompt. Once the diff is answered, your
+window has your file back, reloaded, with the cursor where the change landed. A
+diff for another file during the same turn opens where claudecode.nvim puts it,
+laid out unified too (with `inline.diff_layout = false`, in your claudecode.nvim
+layout instead), but is never moved into your window.
 
 ### When Claude is busy
 
@@ -113,21 +124,33 @@ instead), but is never moved into your window.
 ends, and the lines say so; `"send"` sends it at once and lets Claude Code queue
 it behind the turn. Either way, inline mode never touches what you typed. If
 there is a draft in Claude's input, or Claude is asking you something, the
-request is dropped, not retried, and the lines say why. `<CR>`
-on them opens the float, where your draft or Claude's question is waiting. A
-prompt Claude Code suggests in an empty input is not a draft; the request takes
-its place.
+request is dropped, not retried, and the lines say why. `<CR>` on them opens the
+float, where your draft or Claude's question is waiting. A prompt Claude Code
+suggests in an empty input is not a draft; the request takes its place.
 
-To tell your draft from a suggestion, the plugin notes — only that it happened,
-never what — when you type or paste into Claude's terminal while Claude runs
-(with inline mode on), or claudecode.nvim puts a mention or text there. Not only
-text counts: the arrow keys, `Ctrl-R` and `Tab` fill the input too, from your
-history or the suggestion, so any key you press there does, but `Enter`, `Esc`
-and the way out of terminal mode. Text that got there some other way is taken
-for a suggestion; a request that finds a draft where there is none says so, and
-asking again once the input is empty sends it. It reads the input box off the screen as you do, to see
-that there is a box to type into, and again just before a request goes. What it
-watches, and what it keeps, is under [Privacy and security](#privacy-and-security).
+A request made while Claude is still starting, before it has drawn its input,
+waits for the input to come up, whichever way `when_busy` is set, and the lines
+say "waiting for Claude to start". Once the input has been on the screen, an
+input that cannot be read (a dialog or a panel over it) counts as a draft again.
+
+The screen alone cannot tell your draft from a suggestion, so the plugin notes —
+only that it happened, never what — when you type or paste into Claude's
+terminal while Claude runs (with inline mode on), or claudecode.nvim puts a
+mention or text there. Any key counts except `Enter`, `Esc`, the mouse (but its
+middle button, which pastes) and the way out of terminal mode, because keys
+other than text fill the input too: the arrow keys and `Ctrl-R` bring back an
+earlier prompt, and `Tab` or the right arrow take the suggestion.
+
+A key that left the input as it was is not a draft, though. The plugin
+remembers what the input held before you typed, Claude's suggestion or nothing,
+reading it as you type and at the end of each turn. If the input still holds
+exactly that when a request goes, a stray arrow or `Ctrl-C` is forgotten and
+the request is sent. A prompt brought back, a mention, text you typed, or a
+suggestion taken with `Tab` or the right arrow is still a draft. Text that got
+there some other way is taken for a suggestion. A request that finds a draft
+where there is none says so, and asking again once the input is empty sends it.
+What it watches, and what it keeps, is under
+[Privacy and security](#privacy-and-security).
 
 While an inline request is in flight, `auto.restore_on_input` does not bring the
 big float back from the corner: Claude is working on the code in front of you,
@@ -244,6 +267,14 @@ inline = {
   when_busy = "wait",
   -- Virtual lines shown under the code, at most.
   lines = 3,
+  -- How long, in ms, the lines stay once nothing is left for them to show:
+  -- the request is over, and no review or diff of it waits for you. false
+  -- keeps them until cleared. Either way, your first change to the buffer
+  -- from then on takes them down.
+  linger_ms = 10000,
+  -- The highlight group the lines are drawn in. Its default links to
+  -- DiagnosticVirtualTextInfo; Claude's question keeps FloatingClaudeInlineAsk.
+  highlight = "FloatingClaudeInline",
   -- Rows the input grows to before it scrolls.
   max_input_height = 6,
   -- Layout of a diff Claude opens for an inline request: "unified" is
@@ -508,6 +539,8 @@ require("floating-claude").setup({
     mode = "session",        -- or "headless": what <leader>ai does
     when_busy = "wait",      -- or "send"
     lines = 3,
+    linger_ms = 10000,       -- false: the lines stay until cleared
+    highlight = "FloatingClaudeInline",
     max_input_height = 6,
     diff_layout = "unified", -- or false
     diff_in_window = true,
@@ -583,7 +616,7 @@ defaults, for when claudecode.nvim has not.
 | `FloatingClaudePrompt`  | `Comment`        | the echo of what you typed              |
 | `FloatingClaudeMore`    | `Comment`        | the `…` marking what did not fit        |
 | `FloatingClaudeError`   | `DiagnosticError`| a turn that failed (rate limit, API error) |
-| `FloatingClaudeInline`  | `Comment`        | the [inline lines](#inline-mode) under your code |
+| `FloatingClaudeInline`  | `DiagnosticVirtualTextInfo` | the [inline lines](#inline-mode) under your code (`inline.highlight` picks another group) |
 | `FloatingClaudeInlineAsk` | `Question`     | the one of them where Claude asks you something |
 
 ```lua
@@ -799,10 +832,11 @@ has no tools to read more.
 - **Keys typed into Claude's terminal.** While Claude runs, a `vim.on_key`
   callback is called for every key you press in Neovim. It ignores all of them
   but the keys you press in the Claude terminal buffer in terminal mode (and a
-  put there from terminal-normal mode), and for those it keeps only that one was
-  pressed, and when. The key is looked at only to leave out `Enter`, `Esc`, the
-  mouse, the way out of terminal mode and the plugin's own minimize key, and
-  dropped.
+  put there from terminal-normal mode, or from `<C-\><C-o>`), and for those it
+  keeps only that one was pressed, and when. The key is looked at only to leave
+  out `Enter`, `Esc`, the mouse but for its middle button, the way out of
+  terminal mode and the plugin's own minimize key, and to note whether it was
+  `Tab` or the right arrow, which take the suggestion. Then it is dropped.
 - **Pastes into it.** `vim.paste` is wrapped for the same reason: a paste into
   the Claude terminal sets the same flag, and goes on exactly as it would have.
   Anything else that wraps `vim.paste` after it is left in place, and passes
@@ -813,10 +847,12 @@ has no tools to read more.
   same flag, and goes on exactly as it would have. Both are put back when Claude
   exits, unless something wrapped them since, which is left in place.
 - **The input box.** Read off the screen when you type into Claude's terminal
-  (only to see that there is a box, not a dialog, to type into), as a request is
-  about to go, and every 250 ms while one is in flight (to see whether the box or
-  a dialog is on the screen). Only whether it is there, and empty, is used; what
-  it holds is dropped.
+  (to see that there is a box, not a dialog, to type into), at the end of each
+  of Claude's turns, as a request is about to go, and every 250 ms while one is
+  in flight (to see whether the box or a dialog is on the screen). What it holds
+  while you have typed nothing, usually Claude's suggestion, is kept in memory
+  until the next read replaces it or Claude exits, only to tell whether a key
+  you typed later changed it. Nothing else of what it holds is kept.
 
 ## Compatibility
 

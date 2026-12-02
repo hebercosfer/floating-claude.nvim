@@ -394,6 +394,19 @@ describe("inline apply", function()
       end)
     end)
 
+    describe("waiting", function()
+      it("is true while a review is pending in the buffer, and not after", function()
+        assert.is_false(apply.waiting(buf))
+        local review = apply.review(buf, 2, 3)
+        assert.is_true(apply.waiting(buf))
+        local other = scratch()
+        assert.is_false(apply.waiting(other))
+        vim.api.nvim_buf_delete(other, { force = true })
+        review.reject()
+        assert.is_false(apply.waiting(buf))
+      end)
+    end)
+
     it("lets go of a buffer that is wiped", function()
       local other = scratch()
       apply.review(other, 2, 3).update({ "x" })
@@ -1015,6 +1028,78 @@ describe("inline headless request", function()
       end
       assert.truthy(at)
       assert.equals("haiku", argv[at + 1])
+    end)
+  end)
+
+  -- Once nothing is pending -- the request over, no review waiting -- the
+  -- lines go after inline.linger_ms, or at your first change to the buffer.
+  describe("the lines, once nothing is pending", function()
+    local function gone()
+      return shown() == nil
+    end
+
+    -- A change of yours: TextChanged comes from the main loop, which a spec
+    -- runs inside of, so it is fired here.
+    local function edit()
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE" })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+    end
+
+    it("go after inline.linger_ms once an answer is in", function()
+      config.setup({ inline = { linger_ms = 30, headless = { cmd = FAKE } } })
+      ask("what is this?", { events = { "ANSWER\nA list." } })
+      wait_line("Claude: A list.")
+      assert.is_true(vim.wait(1000, gone, 10))
+    end)
+
+    it("stay while Claude is thinking, however long", function()
+      config.setup({ inline = { linger_ms = 30, headless = { cmd = FAKE } } })
+      ask("what is this?", { result = false, hang = true })
+      assert.is_false(vim.wait(200, gone, 10))
+      edit()
+      assert.is_false(gone())
+    end)
+
+    it("stay while a review waits for you, and go once it is answered", function()
+      config.setup({ inline = { linger_ms = 30, headless = { cmd = FAKE } } })
+      ask("make it new", { events = { "EDIT\nnew line" } })
+      wait_line(KEYS_HINT)
+      assert.is_false(vim.wait(200, gone, 10))
+      keys("<leader>aa")
+      assert.is_true(has("edited · u undoes it"))
+      assert.is_true(vim.wait(1000, gone, 10))
+    end)
+
+    it("are not taken down by the accept's own write, but by your next change", function()
+      config.setup({ inline = { linger_ms = false, headless = { cmd = FAKE } } })
+      ask("make it new", { events = { "EDIT\nnew line" } })
+      wait_line(KEYS_HINT)
+      keys("<leader>aa")
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_false(gone())
+      edit()
+      assert.is_true(gone())
+    end)
+
+    it("are not taken down by a stream's own writes, but by your next change", function()
+      config.setup({
+        inline = { linger_ms = false, headless = { cmd = FAKE, apply = "stream" } },
+      })
+      ask("make it new", { events = { "EDIT\na\nb\n" } })
+      wait_line("edited · u undoes it")
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_false(gone())
+      edit()
+      assert.is_true(gone())
+    end)
+
+    it("are held again by the next request, which replaces a review", function()
+      config.setup({ inline = { linger_ms = 50, headless = { cmd = FAKE } } })
+      ask("what is this?", { events = { "ANSWER\nA list." } })
+      wait_line("Claude: A list.")
+      wait_free()
+      ask("and this?", { result = false, hang = true })
+      assert.is_false(vim.wait(250, gone, 10))
     end)
   end)
 

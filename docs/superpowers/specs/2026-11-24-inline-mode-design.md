@@ -581,3 +581,47 @@ terminal since the last `UserPromptSubmit`.
 Not covered: a paste while Claude is mid-turn (`when_busy = "send"`), Enter on
 an empty box showing a suggestion, a four-line or long one-line paste, a
 mention whose range runs past the end of the file, and a path with spaces.
+
+## After the first hand test
+
+The first try in a real Neovim led to five changes. Each one stands over what
+the sections above say.
+
+- **A. The prompt is framed.** Inside a session already about something else,
+  `@file#L16 I would prefer this to be a remote branch` was answered as talk
+  about the session's earlier work, and nothing was edited. Session mode now
+  types the mention, one sentence (`Inline request from my editor about those
+  lines: edit them if the instruction asks for a change, otherwise just answer
+  briefly. Instruction: `), then the instruction verbatim. It stays on one
+  line, so the paste is never long enough for Claude Code to collapse, and the
+  instruction is still what the `UserPromptSubmit` match looks for.
+- **B. The lines fade.** Once nothing is pending, the lines go after
+  `inline.linger_ms` (default 10000; `false` keeps them until cleared).
+- **C. The lines go at your first change.** Once nothing is pending, the first
+  `TextChanged` or `TextChangedI` in the buffer takes them down at once. A
+  change that came before the release does not count, and neither does a reload
+  from disk (`FileChangedShellPost`). That keeps the plugin's own writes out: a
+  review accepted, a stream's lines, a handed diff's reload.
+- **D. A colour of their own.** `FloatingClaudeInline` links to
+  `DiagnosticVirtualTextInfo` instead of `Comment`, as a `default` link, and
+  `inline.highlight` names the group the lines are drawn in. The ask line keeps
+  `FloatingClaudeInlineAsk`.
+- **E. A stray key is not a draft.** After a turn Claude Code shows its
+  suggestion, so the box never reads empty, and one stray arrow or `Ctrl-C`
+  made every request refuse with the draft line until the next prompt. The box
+  is now remembered as read while nothing is typed (the suggestion, or `""`):
+  on each read before a key goes in, on each read before a request, and on each
+  live `Stop`. Once something is typed, a box reading exactly that holds no
+  draft, and the typing is forgotten. A prompt brought back, an @-mention,
+  typed text, or the suggestion taken with Tab or the right arrow (which reads
+  the same but is the user's text now) still counts. A read in the first 500 ms
+  after the last key never forgets the typing, whoever reads the box, because
+  the screen may not show the key yet. A read at a `Stop` only remembers and
+  never forgets: a draft's first key can land a few ms before it.
+
+**Nothing pending** means the request has ended, no headless review waits for
+accept or reject, and no diff of the request is open in the window it was
+asked from. While any of these holds, neither the clock nor a change takes the
+lines down. The clock starts when the last of them ends. A new request in the
+buffer holds the lines again, and clearing the lines or the buffer going away
+stops the clock.

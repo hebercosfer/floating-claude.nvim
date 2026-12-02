@@ -60,6 +60,13 @@ describe("config", function()
       assert.equals(40, headless.context_lines)
     end)
 
+    it("lets the lines go 10 s after the request, drawn in a group of their own", function()
+      local inline = config.setup({}).inline
+      assert.equals(10000, inline.linger_ms)
+      assert.equals("FloatingClaudeInline", inline.highlight)
+      assert.is_false(config.setup({ inline = { linger_ms = false } }).inline.linger_ms)
+    end)
+
     it("puts the key on <leader>ai", function()
       assert.equals("<leader>ai", config.setup({}).keymaps.inline)
     end)

@@ -23,6 +23,11 @@
 -- or when its lines are cleared. The lines stay after it, and so does a review
 -- that waits for you: that is not a request.
 --
+-- The lines go on their own once nothing is pending in their buffer: no request
+-- in flight there, no review waiting, no diff of the request's open in your
+-- window. From the moment the last of those ends, they go after
+-- inline.linger_ms, or at once at your first change to the buffer (lines.release).
+--
 -- From the moment a request is sent until it ends, claudecode.nvim's diffs open
 -- the inline way, and the one for the request's file in the window it was asked
 -- from (diff.lua).
@@ -45,9 +50,6 @@ local M = {}
 
 -- How often, in ms, a request in flight looks at the clock and the screen.
 local TICK_MS = 250
--- How long, in ms, after something was put into Claude's terminal an empty
--- input box is not believed: the screen may not have been redrawn yet.
-local TYPED_SETTLE_MS = 500
 
 local EXITED = "Claude exited · start it with :ClaudeCode"
 
@@ -74,6 +76,22 @@ local current = nil
 -- <CR> on the lines: the float, focused on Claude's prompt.
 local function open_claude()
   require("floating-claude").restore()
+end
+
+-- Whether something in `buf` still needs its lines: a request in flight, a
+-- review waiting for you, a diff of the request's open in your window.
+---@param buf integer
+---@return boolean
+local function pending(buf)
+  return (current ~= nil and current.buf == buf) or apply_edit.waiting(buf) or diff.active(buf)
+end
+
+-- Let the lines in `buf` go, once nothing there needs them.
+---@param buf integer
+local function release(buf)
+  if not pending(buf) then
+    lines.release(buf)
+  end
 end
 
 -- Draw the request as it stands. With `at`, where the range is; without it, the
@@ -124,8 +142,13 @@ end
 -- range.
 ---@param run floating_claude.InlineRun
 local function diff_changed(run)
-  -- A later request in this buffer has the lines now.
-  if (current and current ~= run) or not vim.api.nvim_buf_is_valid(run.buf) then
+  if not vim.api.nvim_buf_is_valid(run.buf) then
+    return
+  end
+  if current and current ~= run then
+    -- A later request has the lines if it is in this buffer; if it is not,
+    -- these are free to go.
+    release(run.buf)
     return
   end
   local first, last = lines.range(run.buf)
@@ -136,6 +159,8 @@ local function diff_changed(run)
   local row = math.max(first, last + count - (run.count or count))
   run.count = count
   draw(run, { row = row, first_row = first })
+  -- After the reload, which is not a change of yours.
+  release(run.buf)
 end
 
 -- The request's diffs, from the moment it goes out: claudecode.nvim's own
@@ -170,27 +195,32 @@ local function settle(run, changed, at)
   end
   if request.ended(run.req) then
     finish(run)
+    release(run.buf)
   end
 end
 
 -- What Claude's input box holds, and whether you typed it, for the gate.
 --
--- An empty box a moment after you typed is not believed -- the screen may not
--- have caught up with the key -- and counts as a draft, which is the side to
--- err on: pasting into a half-typed prompt cannot be taken back. Nor does it
--- forget what was typed.
+-- A box that reads as it did before you typed -- empty, or Claude's suggestion
+-- untouched -- a moment after a key is not believed: the screen may not have
+-- caught up with the key. It counts as a draft, which is the side to err on:
+-- pasting into a half-typed prompt cannot be taken back. Nor does it forget
+-- what was typed. Past that moment, such a box holds no draft (send.note_box).
+--
+-- A box that cannot be read before it has ever been read is one Claude has not
+-- drawn yet: it is starting (send.box_seen()).
 ---@return string|nil draft
 ---@return boolean typed
+---@return boolean starting
 local function read_box()
   local draft = parser.input_draft()
-  if draft == "" then
-    local at = send.typed_at()
-    if at and record.now_ms() - at < TYPED_SETTLE_MS then
-      return nil, true
-    end
+  local starting = draft == nil and not send.box_seen()
+  local at = send.typed_at()
+  if at and send.as_before(draft) and record.now_ms() - at < send.SETTLE_MS then
+    return nil, true, starting
   end
-  send.clear_typed_if_empty(draft)
-  return draft, send.typed()
+  send.note_box(draft)
+  return draft, send.typed(), starting
 end
 
 -- Whether to send now, from what the box holds and what Claude is doing.
@@ -203,29 +233,30 @@ end
 -- corner opens (hooks/session.lua). A waiting request is sent only when both agree
 -- Claude is idle. `when_busy = "send"` never waits, so it skips the screen's say;
 -- the box is read for it all the same, for a draft is never sent over.
----@return "send"|"wait"|"draft"|"asking"
+---@return "send"|"wait"|"starting"|"draft"|"asking"
 local function verdict()
   local when_busy = config.options.inline.when_busy
-  local draft, typed = read_box()
+  local draft, typed, starting = read_box()
   local phase = session.state().phase
   if when_busy ~= "send" and phase == "idle" and parser.status().working then
     phase = "working"
   end
-  return send.gate(when_busy, phase, draft, typed)
+  return send.gate(when_busy, phase, draft, typed, starting)
 end
 
 -- Do what the gate said.
 ---@param run floating_claude.InlineRun
----@param what "send"|"wait"|"draft"|"asking"
+---@param what "send"|"wait"|"starting"|"draft"|"asking"
 local function apply(run, what)
   local req = run.req
+  req.starting = what == "starting" or nil
   if what == "send" then
     send.paste(state.jobid, req.prompt)
     req.phase, req.sent_at = "sent", record.now_ms()
     -- At the send, not while the request waits: the turn ahead's diffs are
     -- not this request's.
     begin_diff(run)
-  elseif what == "wait" then
+  elseif what == "wait" or what == "starting" then
     req.phase = "waiting"
   else
     -- Dropped, never retried: your text is not touched, and nothing sent.
@@ -239,7 +270,13 @@ end
 ---@param run floating_claude.InlineRun
 local function resume(run)
   local what = verdict()
-  if what == "wait" then
+  if what == "wait" or what == "starting" then
+    -- Still waiting, but maybe for something else now: the lines say which.
+    local was = run.req.starting
+    apply(run, what)
+    if run.req.starting ~= was then
+      settle(run, true)
+    end
     return
   end
   apply(run, what)
@@ -611,6 +648,9 @@ local function start_headless(ctx, instruction)
       end
     end
     lines.render(buf, at and at.row, items(), { first_row = at and at.first_row, on_enter = enter })
+    -- Once the request is over and no review waits: after an edit's writes,
+    -- which are not changes of yours.
+    release(buf)
   end
 
   -- Let go of the request, and of the process and the buffer lock it holds.
@@ -795,6 +835,8 @@ local function submit(ctx, instruction)
   end
   -- A review this buffer was waiting on is rejected: this request replaces it.
   apply_edit.clear(ctx.buf)
+  -- The lines it shows are this request's from here: they stay while it is pending.
+  lines.hold(ctx.buf)
   if ctx.mode == "headless" then
     start_headless(ctx, instruction)
   else

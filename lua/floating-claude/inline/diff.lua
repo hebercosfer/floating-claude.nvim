@@ -421,10 +421,11 @@ function M.finish()
 end
 
 --- Whether a diff handed to your window is on screen there.
+---@param buf integer|nil only a diff of this buffer's file, when given
 ---@return boolean
-function M.active()
+function M.active(buf)
   for _, h in pairs(handed) do
-    if not h.settled then
+    if not h.settled and (buf == nil or h.ctx.buf == buf) then
       return true
     end
   end
