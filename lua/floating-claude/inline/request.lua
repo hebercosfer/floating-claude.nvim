@@ -49,6 +49,12 @@ M.CANCEL = ":FloatingClaudeInline clear cancels"
 M.DRAFT = "Claude's prompt has a draft · <CR> to open Claude"
 M.ASKING = "Claude is asking you something · <CR> to open Claude"
 
+-- What the lines say of a file Claude wrote that is not loaded into its buffer,
+-- for you changed the buffer since it was written: the request's own file, and
+-- another one by its name.
+M.ON_DISK = "the file changed on disk · :e! loads Claude's edit, dropping your unsaved changes"
+M.ON_DISK_NAMED = "%s changed on disk · :e! loads Claude's edit, dropping your unsaved changes"
+
 local ASKING = M.ASKING
 local DIDNT_TAKE = "Claude didn't take the prompt · <CR> to open Claude"
 local COULDNT_TELL = "couldn't tell which reply is this one · <CR> to open Claude"
@@ -82,6 +88,7 @@ local COULDNT_TELL = "couldn't tell which reply is this one · <CR> to open Clau
 ---@field compacting boolean|nil
 ---@field dialog_seen boolean|nil While asking: a tick has seen the input box gone, so the dialog is drawn.
 ---@field box_since integer|nil Epoch ms the input box was first seen back while asking.
+---@field on_disk string[]|nil The plugin's notes of files Claude wrote that were not loaded.
 
 local function normalise(s)
   return vim.trim((s:gsub("%s+", " ")))
@@ -283,13 +290,32 @@ function M.on_tick(req, now_ms, status)
   return false
 end
 
+--- Note that a file Claude wrote was left on disk, as `note` says (ON_DISK or
+--- ON_DISK_NAMED). Once for each note. True when it is new.
+---@param req floating_claude.InlineRequest
+---@param note string
+---@return boolean
+function M.on_disk(req, note)
+  req.on_disk = req.on_disk or {}
+  if vim.tbl_contains(req.on_disk, note) then
+    return false
+  end
+  table.insert(req.on_disk, note)
+  return true
+end
+
 --- What the inline lines show: the instruction first, then, by phase, what is
 --- happening. The lines are capped from the top, so this is in priority order.
---- Claude's question is an `ask` item, which the cap never cuts.
+--- Claude's question is an `ask` item, which the cap never cuts. A file Claude
+--- wrote that was left on disk comes straight after the instruction, whatever
+--- the phase: until you load it, the buffer is not what Claude made it.
 ---@param req floating_claude.InlineRequest
 ---@return floating_claude.InlineItem[]
 function M.items(req)
   local out = { "▸ " .. req.asked }
+  for _, note in ipairs(req.on_disk or {}) do
+    table.insert(out, note)
+  end
   local phase = req.phase
   if phase == "waiting" then
     table.insert(
@@ -314,7 +340,7 @@ function M.items(req)
     if req.said then
       table.insert(out, "Claude: " .. req.said)
     end
-    if #out == 1 and phase ~= "dropped" then
+    if #out == 1 + #(req.on_disk or {}) and phase ~= "dropped" then
       table.insert(out, phase)
     end
   elseif phase == "interrupted" then

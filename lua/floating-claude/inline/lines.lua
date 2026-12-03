@@ -1,10 +1,12 @@
--- The inline lines: what an inline request shows under the code it is about.
+-- The inline lines: what an inline request shows above the code it is about.
 --
--- One extmark per buffer, hung from the last row of the range, with the
--- exchange as its `virt_lines`. An extmark rather than text in the buffer, so
--- the lines follow the code as it moves, never enter the file or its undo
--- history, and go when the buffer does. A later render replaces the extmark in
--- place, so there is never more than one.
+-- One extmark per buffer, over the range -- from its first row to its last --
+-- with the exchange as its `virt_lines`, drawn above the first row. An extmark
+-- rather than text in the buffer, so the lines follow the code as it moves,
+-- never enter the file or its undo history, and go when the buffer does. A
+-- later render replaces the extmark in place, so there is never more than one.
+-- The extmark spans the range, so a line put inside it grows it; one put just
+-- above or below it does not.
 --
 -- The caller owns what the lines say and the order they are in: they are
 -- capped at `inline.lines` from the top, so the most important item goes
@@ -12,6 +14,13 @@
 -- the cap never cuts. This module only draws them, and lets <CR> act on them --
 -- through a buffer-local mapping that exists while there is something to act
 -- on, and hands the key straight back to whatever <CR> was everywhere else.
+--
+-- Who said what has a look of its own. The instruction you typed (an item that
+-- starts with "▸ ") is FloatingClaudeInlinePrompt; Claude's words (one that
+-- starts with "Claude: ") are `inline.highlight`, FloatingClaudeInline by
+-- default; anything else is the plugin's own note, FloatingClaudeInlineNote --
+-- unless a table item says which it is with `kind`. An ask item is
+-- FloatingClaudeInlineAsk whatever it says.
 --
 -- The extmark moves with the code, so a caller that renders again as the
 -- request goes on gives no row and keeps the lines where the edits left them.
@@ -32,7 +41,7 @@ local ENTER = vim.keycode("<CR>")
 
 ---@class floating_claude.InlineShown
 ---@field id integer the extmark
----@field span integer rows the range has above the row the lines hang from
+---@field virt table the virtual lines last drawn, for move()
 ---@field on_enter fun()|nil
 ---@field mapped boolean whether our <CR> is in the buffer
 ---@field prev table|nil the <CR> mapping we covered, as maparg() describes it
@@ -123,19 +132,35 @@ local function fit(text, cells)
   return text:sub(1, stop) .. "…"
 end
 
----@alias floating_claude.InlineItem string|{ text: string, ask: boolean|nil }
+---@alias floating_claude.InlineKind "prompt"|"claude"|"note"
+---@alias floating_claude.InlineItem string|{ text: string, ask: boolean|nil, kind: floating_claude.InlineKind|nil }
+
+-- Who said it, by what it starts with, when the item does not say.
+---@param text string
+---@return floating_claude.InlineKind
+local function kind_of(text)
+  if vim.startswith(text, "▸ ") then
+    return "prompt"
+  elseif vim.startswith(text, "Claude: ") then
+    return "claude"
+  end
+  return "note"
+end
 
 -- The items to draw, in order, within `cap`: the first ones, except that an ask
 -- item always makes it -- it takes the place of the item just before it, and so
 -- on up, rather than being the one that is cut.
 ---@param items floating_claude.InlineItem[]
 ---@param cap integer
----@return { text: string, ask: boolean }[]
+---@return { text: string, ask: boolean, kind: floating_claude.InlineKind }[]
 local function pick(items, cap)
   local all = {}
   for i, item in ipairs(items) do
-    all[i] = type(item) == "table" and { text = item.text, ask = item.ask == true }
-      or { text = item, ask = false }
+    if type(item) == "table" then
+      all[i] = { text = item.text, ask = item.ask == true, kind = item.kind or kind_of(item.text) }
+    else
+      all[i] = { text = item, ask = false, kind = kind_of(item) }
+    end
   end
   if #all <= cap then
     return all
@@ -165,14 +190,74 @@ local function pick(items, cap)
   return picked
 end
 
--- Where the extmark is now, 0-based, or nil when there is none.
----@return integer|nil
-local function mark_row(buf, st)
+-- Where the extmark is now, 0-based and inclusive: the row the lines hang
+-- above and the range's last row. nil when there is none.
+---@return integer|nil first
+---@return integer|nil last
+local function mark_range(buf, st)
   if not st or not vim.api.nvim_buf_is_valid(buf) then
     return nil
   end
-  local mark = vim.api.nvim_buf_get_extmark_by_id(buf, M.ns, st.id, {})
-  return mark[1]
+  local mark = vim.api.nvim_buf_get_extmark_by_id(buf, M.ns, st.id, { details = true })
+  if not mark[1] then
+    return nil
+  end
+  local last = mark[3] and mark[3].end_row or mark[1]
+  return mark[1], math.max(mark[1], last)
+end
+
+-- The group an item is drawn in.
+---@param item { ask: boolean, kind: floating_claude.InlineKind }
+---@return string
+local function group_of(item)
+  if item.ask then
+    return "FloatingClaudeInlineAsk"
+  elseif item.kind == "prompt" then
+    return "FloatingClaudeInlinePrompt"
+  elseif item.kind == "claude" then
+    return config.options.inline.highlight or "FloatingClaudeInline"
+  end
+  return "FloatingClaudeInlineNote"
+end
+
+-- Virtual lines above the first line of a buffer are drawn as filler a window
+-- shows only when it is scrolled to the very top of it: a window that is at
+-- the top is scrolled to show them all.
+---@param buf integer
+---@param first integer
+---@param count integer
+local function reveal(buf, first, count)
+  if first ~= 0 then
+    return
+  end
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    pcall(vim.api.nvim_win_call, win, function()
+      local view = vim.fn.winsaveview()
+      if view.topline == 1 and view.topfill < count then
+        vim.fn.winrestview({ topline = 1, topfill = count })
+      end
+    end)
+  end
+end
+
+-- Put the extmark over `first`..`last` with `virt` above it.
+---@param buf integer
+---@param st floating_claude.InlineShown
+---@param first integer
+---@param last integer
+---@param virt table
+local function place(buf, st, first, last, virt)
+  st.id = vim.api.nvim_buf_set_extmark(buf, M.ns, first, 0, {
+    id = st.id,
+    end_row = last,
+    end_col = 0,
+    -- A line put in at the start of the last row is still inside the range.
+    end_right_gravity = true,
+    virt_lines = virt,
+    virt_lines_above = true,
+  })
+  st.virt = virt
+  reveal(buf, first, #virt)
 end
 
 -- What <CR> was in the buffer before our map: another plugin's, or yours.
@@ -218,7 +303,7 @@ local function map_enter(buf, st)
     else
       pass_through(st.prev)
     end
-  end, { buffer = buf, desc = "Act on the inline lines under the code" })
+  end, { buffer = buf, desc = "Act on the inline lines over the code" })
   st.mapped = true
 end
 
@@ -238,7 +323,8 @@ local function unmap_enter(buf, st)
   st.prev = nil
 end
 
---- Show `items` as virtual lines under `row`, in place of what was there.
+--- Show `items` as virtual lines above the range that ends at `row`, in place
+--- of what was there.
 ---
 --- With no `row`, the lines stay where they are -- where the code has moved
 --- them to, with the range they were drawn for -- and only their text changes:
@@ -246,48 +332,44 @@ end
 --- nothing is drawn and the result is nil.
 ---@param buf integer
 ---@param row integer|nil 0-based, the last row of the range the lines are about
----@param items floating_claude.InlineItem[] a string, or `{ text, ask }` for a
----  line Claude needs you to see: drawn to be noticed, and kept by the cap
+---@param items floating_claude.InlineItem[] a string, or `{ text, ask, kind }`:
+---  `ask` for a line Claude needs you to see, drawn to be noticed and kept by
+---  the cap; `kind` for who said it, when its text does not tell
 ---@param opts { first_row: integer|nil, on_enter: fun()|nil }|nil
----  `first_row`: the first row of the range, so <CR> acts anywhere in it and
----  not only on its last row (ignored when `row` is nil: the range is kept).
+---  `first_row`: the first row of the range, which the lines hang above, so
+---  <CR> acts anywhere in it (ignored when `row` is nil: the range is kept).
+---  Without it the range is `row` alone.
 ---  `on_enter`: what <CR> does there; without it there is no <CR> map.
 ---@return integer|nil id the extmark
 function M.render(buf, row, items, opts)
   opts = opts or {}
   local st = shown[buf]
-  local span
+  local first
   if row == nil then
-    row = mark_row(buf, st)
-    if not row then
+    first, row = mark_range(buf, st)
+    if not first then
       return nil
     end
-    span = st.span
   else
     -- The buffer may have shrunk since the row was read: hang the lines from
     -- the last line rather than past it.
     row = math.min(row, vim.api.nvim_buf_line_count(buf) - 1)
-    span = opts.first_row and math.max(0, row - opts.first_row) or 0
+    first = math.max(0, math.min(opts.first_row or row, row))
   end
   highlights.ensure()
 
   local width = text_width(buf)
-  local group = config.options.inline.highlight or "FloatingClaudeInline"
   local virt = {}
   for _, item in ipairs(pick(items, math.max(1, config.options.inline.lines))) do
     local text = fit((item.text:gsub("[\r\n\t]+", " ")), width)
-    table.insert(virt, { { text, item.ask and "FloatingClaudeInlineAsk" or group } })
+    table.insert(virt, { { text, group_of(item) } })
   end
 
   if not st then
     st = { mapped = false }
     shown[buf] = st
   end
-  st.id = vim.api.nvim_buf_set_extmark(buf, M.ns, row, 0, {
-    id = st.id,
-    virt_lines = virt,
-  })
-  st.span = span
+  place(buf, st, first, row, virt)
   st.on_enter = opts.on_enter
   if st.on_enter then
     map_enter(buf, st)
@@ -377,22 +459,34 @@ function M.hold(buf)
 end
 
 --- The range the lines are about as it is now, 0-based and inclusive: the row
---- they hang from, and the rows above it that they were drawn for. It follows
---- the code as it moves. nil when nothing is shown.
+--- they hang above, and the rows down to the last one they were drawn for. It
+--- follows the code as it moves. nil when nothing is shown.
 ---@param buf integer
 ---@return integer|nil first_row
 ---@return integer|nil last_row
 function M.range(buf)
-  local st = shown[buf]
-  local row = mark_row(buf, st)
-  if not row then
-    return nil
-  end
-  return math.max(0, row - st.span), row
+  return mark_range(buf, shown[buf])
 end
 
---- Whether the cursor is on the code the lines are about: the row they hang
---- from, or anywhere in the range above it when render() was given one.
+--- Hang the lines shown over another range, as they are: for a change the
+--- extmark cannot follow, such as the file reloaded from disk, which leaves it
+--- on the same row numbers whatever moved. Nothing to do with no lines shown.
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, inclusive
+function M.move(buf, first, last)
+  local st = shown[buf]
+  if not mark_range(buf, st) then
+    return
+  end
+  local count = vim.api.nvim_buf_line_count(buf)
+  last = math.max(0, math.min(last, count - 1))
+  first = math.max(0, math.min(first, last))
+  place(buf, st, first, last, st.virt)
+end
+
+--- Whether the cursor is on the code the lines are about: anywhere in the
+--- range, from the row they hang above to its last row.
 ---@param buf integer
 ---@return boolean
 function M.at_cursor(buf)
