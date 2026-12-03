@@ -110,10 +110,9 @@ local function span(st)
   return from[1], to[1]
 end
 
--- The new lines, below the range. The inline lines hang from the same row and were
--- there first, so they come first -- what was asked and the keys, then the proposal --
--- which keeps the keys in sight however long the proposal is: virtual lines at one
--- position are drawn in the order they were made.
+-- The new lines, below the range, which they would replace. The inline lines -- what
+-- was asked and the keys -- hang above the range, so the two never meet: the old rows
+-- are always between them, and the keys stay in sight however long the proposal is.
 local function draw(st)
   local pos = vim.api.nvim_buf_get_extmark_by_id(st.buf, M.ns, st.anchor, {})
   if #pos == 0 then

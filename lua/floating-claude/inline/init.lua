@@ -11,7 +11,12 @@
 -- followed from then on by the session's hook records and by a regular look at
 -- the clock and the screen, for the things no hook reports (an Esc, a dialog
 -- declined, a prompt Claude never took). request.lua decides what each means;
--- this file feeds it and draws what it says, as the lines under the code.
+-- this file feeds it and draws what it says, as the lines above the code.
+--
+-- A file Claude writes during the request's turn is loaded into its buffer at
+-- once (reload.lua), from the PostToolUse that says so: with edits allowed
+-- without asking, no diff opens, and the buffer would keep the old text. A
+-- buffer you changed since is left alone, and the lines say so.
 --
 -- Headless mode needs none of that. A request is a `claude -p` that is sent the
 -- code (headless/process.lua, headless/reply.lua) and whose reply is read as it
@@ -46,6 +51,7 @@ local lines = require("floating-claude.inline.lines")
 local parser = require("floating-claude.parser")
 local process = require("floating-claude.inline.headless.process")
 local record = require("floating-claude.hooks.record")
+local reload = require("floating-claude.inline.reload")
 local reply = require("floating-claude.inline.headless.reply")
 local request = require("floating-claude.inline.request")
 local send = require("floating-claude.inline.send")
@@ -68,7 +74,7 @@ local UNHEARD = "Claude isn't heard through its hooks · asked a separate claude
 ---@field buf integer the buffer the request is about
 ---@field win integer the window it was asked from
 ---@field first_row integer 0-based first row of the range
----@field row integer 0-based last row of the range, where the lines hang from
+---@field row integer 0-based last row of the range
 ---@field mode "session"|"headless" where it was asked to go
 ---@field explicit boolean whether that was asked for by name, for this request alone
 
@@ -79,7 +85,6 @@ local UNHEARD = "Claude isn't heard through its hooks · asked a separate claude
 ---@field win integer the window it was asked from
 ---@field timer uv.uv_timer_t|nil
 ---@field diff boolean whether its diffs are being looked after (diff.begin)
----@field count integer|nil the buffer's line count when it last changed under the request
 ---@field cancel fun()|nil headless: stops the process and gives back what it holds
 
 ---@type floating_claude.InlineRun|nil
@@ -148,12 +153,23 @@ local function finish(run)
   end
 end
 
--- A diff handed to the request's window has closed and the file is reloaded:
--- the reload does not carry the lines' extmark along with the edit, so hang
--- them again, as far down as the file grew (or up as it shrank), within the
--- range.
+-- The lines' note for a file Claude wrote that was left on disk.
 ---@param run floating_claude.InlineRun
-local function diff_changed(run)
+---@param buf integer
+---@return string
+local function on_disk_note(run, buf)
+  if buf == run.buf then
+    return request.ON_DISK
+  end
+  return request.ON_DISK_NAMED:format(vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t"))
+end
+
+-- A diff handed to the request's window has closed, and the file has been
+-- reloaded (reload.lua has moved the lines with the code) -- or, `how` says,
+-- left alone for a change of yours, which the lines then say.
+---@param run floating_claude.InlineRun
+---@param how "reloaded"|"unchanged"|"modified"|nil
+local function diff_changed(run, how)
   if not vim.api.nvim_buf_is_valid(run.buf) then
     return
   end
@@ -163,16 +179,41 @@ local function diff_changed(run)
     release(run.buf)
     return
   end
-  local first, last = lines.range(run.buf)
-  if not first then
-    return
+  if how == "modified" then
+    request.on_disk(run.req, request.ON_DISK)
   end
-  local count = vim.api.nvim_buf_line_count(run.buf)
-  local row = math.max(first, last + count - (run.count or count))
-  run.count = count
-  draw(run, { row = row, first_row = first })
+  draw(run)
   -- After the reload, which is not a change of yours.
   release(run.buf)
+end
+
+-- A record of Claude writing a file during the request's turn: the file is
+-- loaded into its buffer, if it has one. True when what the lines show has
+-- changed. Never throws: a reload that fails is said, and the record is still
+-- the request's to take in.
+---@param run floating_claude.InlineRun
+---@param rec floating_claude.Record
+---@return boolean
+local function on_write(run, rec)
+  local ok, result = pcall(function()
+    local path = reload.written(rec)
+    local buf = path and reload.buffer_for(path, state.cwd)
+    if not buf then
+      return false
+    end
+    if reload.reload(buf) == "modified" then
+      return request.on_disk(run.req, on_disk_note(run, buf))
+    end
+    return false
+  end)
+  if not ok then
+    vim.notify(
+      "floating-claude: couldn't load Claude's edit: " .. tostring(result),
+      vim.log.levels.WARN
+    )
+    return false
+  end
+  return result
 end
 
 -- The request's diffs, from the moment it goes out: claudecode.nvim's own
@@ -183,13 +224,12 @@ local function begin_diff(run)
     return
   end
   run.diff = true
-  run.count = vim.api.nvim_buf_line_count(run.buf)
   diff.begin({
     file = vim.api.nvim_buf_get_name(run.buf),
     win = run.win,
     buf = run.buf,
-    on_change = function()
-      diff_changed(run)
+    on_change = function(how)
+      diff_changed(run, how)
     end,
     items = function()
       return request.items(run.req)
@@ -312,11 +352,14 @@ local function on_record(rec)
     end
     return
   end
+  -- Only a write in the request's own turn: one before its prompt was taken is
+  -- the turn ahead's.
+  local wrote = req.phase == "running" and on_write(run, rec)
   local changed = request.on_record(req, rec)
   if rec.event == "SessionEnd" and req.phase == "failed" and not req.note then
     req.note = EXITED
   end
-  settle(run, changed)
+  settle(run, changed or wrote)
 end
 
 local function hooks_needed()
@@ -668,8 +711,8 @@ local function start_headless(ctx, instruction, note)
     return out
   end
 
-  -- Where the lines hang from, when the code under them has moved on its own
-  -- account: after a stream's writes, the rows it holds.
+  -- The range the lines are about, when its code has moved on its own account:
+  -- after a stream's writes, the rows it holds.
   local function place()
     if edit and options.apply == "stream" and not edit.stopped then
       local first, last = edit.range()

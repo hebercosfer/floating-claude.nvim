@@ -18,7 +18,7 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   and visual mode): an input opens under the code, and what you type is sent
   into the Claude the float is already running, so it joins that conversation
   with its context, tools and permissions. What follows shows as a few virtual
-  lines under the code — what you asked, the tool Claude runs, the latest of
+  lines above the code — what you asked, the tool Claude runs, the latest of
   what it says, and the question when it asks you one — and `<CR>` on them
   opens the float on Claude's prompt. `:FloatingClaudeInline` does the same on
   a range, and `:FloatingClaudeInline clear` takes the lines down. A modified
@@ -39,11 +39,23 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 - An "inline mode" section in `:checkhealth floating-claude` says whether
   Claude's hooks are active, whether claudecode.nvim can show an edit unified in
   your window, and which key is mapped, with what you lose in each case.
-- `FloatingClaudeInline` and `FloatingClaudeInlineAsk` highlight the lines under
-  the code, and the one where Claude asks you something. `FloatingClaudeInline`
-  links to `DiagnosticVirtualTextInfo`, not `Comment`, so the lines do not read
-  as comments; `inline.highlight` names another group to draw them in.
-- The lines under the code go on their own once nothing is left for them to
+- The lines above the code are coloured by who said what, each a `default` link:
+  `FloatingClaudeInlinePrompt` (`DiagnosticVirtualTextHint`) for what you asked,
+  `FloatingClaudeInline` (`DiagnosticVirtualTextInfo`, not `Comment`, so
+  Claude's words do not read as comments; `inline.highlight` names another group
+  for them) for Claude's words, `FloatingClaudeInlineNote` (`Comment`) for the
+  plugin's own notes, and `FloatingClaudeInlineAsk` (`Question`) for the one
+  where Claude asks you something.
+- When Claude edits a file without asking first (Claude Code's `auto` or
+  `acceptEdits` permission mode), no diff opens and Claude writes the file on
+  disk: during an inline request's turn, the `PostToolUse` of an `Edit`,
+  `MultiEdit`, `Write` or `NotebookEdit` reloads the file's buffer at once,
+  without a prompt, keeps the cursor and the lines on the code they were on, and
+  flashes the lines that changed for a moment (`FloatingClaudeInlineChanged`,
+  linked to `DiffChange`). A buffer you changed since it was saved is left
+  alone, and the lines say `the file changed on disk · :e! loads Claude's edit,
+  dropping your unsaved changes`. A diff handed to your window is reloaded the same way once it closes.
+- The lines above the code go on their own once nothing is left for them to
   show (the request is over, and no review or diff of it waits for you): after
   `inline.linger_ms` (10000; `false` keeps them until cleared), or at once at
   your first change to the buffer. The plugin's own writes, an accepted review,
