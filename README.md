@@ -282,7 +282,11 @@ only the `claude` command (`inline.headless.cmd`) on your path:
 these you have, what you lose without one — that a request on the key falls back
 to a `claude -p` without the hooks, or is refused with `inline.fallback = false`;
 and, with `inline.mode = "headless"`, that it is the command that matters and
-the other two are information — and whether the key is mapped.
+the other two are information — and whether the key is mapped. With the
+fallback on but `inline.headless.cmd` not able to run, it warns that a request
+with no session still goes to a `claude -p`, which cannot start, so it fails on
+the lines; and it warns of an `inline.fallback` value it does not recognise
+(only `"headless"`, `true` and `false` are), which is read as `false`.
 
 ### Options
 
@@ -295,10 +299,11 @@ inline = {
   -- session|headless` runs one request the other way.
   mode = "session",
   -- What a request that would go to the session does when there is none to take
-  -- it: Claude is not running, or is not heard through its hooks. "headless":
-  -- that one request goes to a `claude -p` instead, and the lines say why.
-  -- false: it is refused with the reason, as `:FloatingClaudeInline session`
-  -- always is.
+  -- it: Claude is not running, or is not heard through its hooks. "headless"
+  -- (or true): that one request goes to a `claude -p` instead, and the lines
+  -- say why. false: it is refused with the reason, as `:FloatingClaudeInline
+  -- session` always is. Any other value is read as false, and :checkhealth
+  -- says so.
   fallback = "headless",
   -- What a session request does while Claude is busy. "wait": hold it until Claude's
   -- turn ends, and drop it rather than touch a draft you left in Claude's input

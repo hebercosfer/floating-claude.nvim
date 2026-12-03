@@ -118,10 +118,10 @@ M.defaults = {
     mode = "session",
     -- What a request that would go to the session does when there is none to
     -- take it: Claude is not running, or is running but not heard through its
-    -- hooks. "headless": that one request goes to a `claude -p` instead, and
-    -- the lines say why. false: it is refused with the reason, as
+    -- hooks. "headless" (or true): that one request goes to a `claude -p`
+    -- instead, and the lines say why. false: it is refused with the reason, as
     -- `:FloatingClaudeInline session` always is -- naming the session asks for
-    -- the session.
+    -- the session. Any other value is read as false, and :checkhealth says so.
     fallback = "headless",
     -- What a session request does while Claude is busy. "wait": hold it until
     -- Claude's turn ends, and drop it rather than touch a draft you left in
@@ -224,6 +224,19 @@ local function normalize(options)
     options.auto.restore_on_input = "idle"
   end
   return options
+end
+
+-- What `inline.fallback` comes to. "headless" and true are the fallback; false
+-- is none; anything else is not guessed at: it is none too, and `recognised`
+-- lets :checkhealth say so.
+---@return boolean on whether a request session mode cannot take goes to a `claude -p`
+---@return boolean recognised whether the value is one of "headless", true and false
+function M.inline_fallback()
+  local value = M.options.inline.fallback
+  if value == "headless" or value == true then
+    return true, true
+  end
+  return false, value == false
 end
 
 function M.setup(opts)

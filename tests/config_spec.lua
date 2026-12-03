@@ -57,6 +57,26 @@ describe("config", function()
       assert.is_false(config.setup({ inline = { fallback = false } }).inline.fallback)
     end)
 
+    it('reads inline.fallback as on for "headless" and true, off for false', function()
+      for value, on in pairs({ ["headless"] = true, [true] = true, [false] = false }) do
+        config.setup({ inline = { fallback = value } })
+        local got, recognised = config.inline_fallback()
+        assert.equals(on, got, vim.inspect(value))
+        assert.is_true(recognised, vim.inspect(value))
+      end
+      config.setup({})
+      assert.is_true(config.inline_fallback())
+    end)
+
+    it("reads any other inline.fallback as off, and says it did not know it", function()
+      for _, value in ipairs({ "heedless", "session", "", 1, {} }) do
+        config.setup({ inline = { fallback = value } })
+        local got, recognised = config.inline_fallback()
+        assert.is_false(got, vim.inspect(value))
+        assert.is_false(recognised, vim.inspect(value))
+      end
+    end)
+
     it("defaults the headless process to claude, reviewing what it proposes", function()
       local headless = config.setup({}).inline.headless
       assert.same({ "claude" }, headless.cmd)
