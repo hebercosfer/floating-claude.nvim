@@ -10,7 +10,7 @@ local state = require("floating-claude.state")
 local terminal = require("floating-claude.terminal")
 
 describe("spawning Claude", function()
-  local compat, hooks_ready, script, argv_out, home
+  local compat, hooks_ready, script, argv_out, saved_home
 
   before_each(function()
     config.setup({ version_check = false })
@@ -26,8 +26,9 @@ describe("spawning Claude", function()
   end)
 
   after_each(function()
-    if home then
-      vim.env.HOME, home = home, nil
+    if saved_home then
+      vim.env.HOME = saved_home
+      saved_home = nil
     end
     terminal.close()
     state.subscribe("spy", nil)
@@ -44,6 +45,12 @@ describe("spawning Claude", function()
     return vim.fn.readfile(argv_out)
   end
 
+  -- "~/<script>" then resolves to the stand-in; after_each puts $HOME back.
+  local function home_is_script_dir()
+    saved_home = vim.env.HOME
+    vim.env.HOME = vim.fs.dirname(script)
+  end
+
   it("passes --settings <file> to Claude", function()
     local argv = spawn()
     assert.equals("--settings", argv[1])
@@ -54,10 +61,17 @@ describe("spawning Claude", function()
   -- claudecode.nvim hands terminal_cmd over as written, "~/.claude/local/claude"
   -- included; jobstart does not expand a "~" in an argv, so the plugin does.
   it("starts a command that begins with ~", function()
-    home, vim.env.HOME = vim.env.HOME, vim.fs.dirname(script)
+    home_is_script_dir()
     local argv = spawn("~/" .. vim.fs.basename(script) .. " --resume")
     assert.same({ "--resume", "--settings" }, { argv[1], argv[2] })
     assert.is_true(session.active())
+  end)
+
+  -- Only the binary is expanded: a "~" in an argument reaches Claude as written.
+  it("leaves the rest of a ~ command as it was written", function()
+    home_is_script_dir()
+    local argv = spawn("~/" .. vim.fs.basename(script) .. " --add-dir ~/x")
+    assert.same({ "--add-dir", "~/x", "--settings" }, { argv[1], argv[2], argv[3] })
   end)
 
   it("removes the file and closes the port when Claude exits", function()
