@@ -74,17 +74,21 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 - `:checkhealth floating-claude` checks that `inline.headless.cmd` can run. With
   `inline.mode = "headless"` that is the check that warns; what session mode needs
   (the hooks, the unified diff) is information.
-- `inline.fallback` (default `"headless"`): a request that would go to the
-  session, by `inline.mode`, is asked of a `claude -p` of its own when Claude is
-  not running or is not heard through its hooks, instead of being refused. The
+- `inline.fallback` (default `"headless"`; `true` is accepted as the same): a
+  request that would go to the session, by `inline.mode`, is asked of a
+  `claude -p` of its own when Claude is not running or is not heard through its
+  hooks, instead of being refused. The
   lines say why, in a last line the `inline.lines` cap cuts first (`no Claude
   session · asked a separate claude -p`, or `Claude isn't heard through its
   hooks · asked a separate claude -p`). It is decided for each request, when the
   input opens and again at the submit. `false` keeps the refusal, and
   `:FloatingClaudeInline session` always refuses, for it asks for the session by
   name; so do a request already running, a buffer that is not a file, a draft in
-  Claude's input and a question Claude is asking. `:checkhealth` says which of
-  the two the key does without hooks.
+  Claude's input and a question Claude is asking. Any other value is read as
+  `false`, and `:checkhealth` warns of it. `:checkhealth` says which of the two
+  the key does without hooks, and warns when the fallback is on but
+  `inline.headless.cmd` cannot run, for then the request still goes to a
+  `claude -p` and fails on the lines.
 - `ClaudeCodeInlineDiffAdd` and `ClaudeCodeInlineDiffDelete`, the groups the
   review paints with, are defined as defaults (claudecode.nvim's own colours), so
   they exist when claudecode.nvim has not defined them.
