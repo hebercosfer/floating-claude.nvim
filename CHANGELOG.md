@@ -11,6 +11,17 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 
 ## [Unreleased]
 
+### Fixed
+
+- A `terminal_cmd` that starts with `~`, such as the README's
+  `"~/.claude/local/claude"`, works. claudecode.nvim passes the command on as
+  written and neither `vim.system` nor `jobstart` expands a `~` in an argv, so
+  the version check could not run the binary and the hooks were refused with
+  "the Claude Code version could not be read", leaving the corner to read the
+  screen; the terminal itself failed to start the same path. The `~` of the
+  command's binary is now expanded for both, and the rest of the command is
+  left as it is.
+
 ## [0.5.0] - 2026-11-05
 
 Claude is heard through its own events instead of read off its screen. The
