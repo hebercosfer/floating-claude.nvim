@@ -1,4 +1,4 @@
--- The inline lines: what an inline request shows under the code it is about,
+-- The inline lines: what an inline request shows above the code it is about,
 -- as virtual lines on a single extmark per buffer, with a <CR> that acts on
 -- them only while the cursor is on that code.
 
@@ -51,14 +51,33 @@ describe("inline lines", function()
   end)
 
   describe("render", function()
-    it("puts the items on one extmark under the row, capped at inline.lines", function()
+    it("puts the items on one extmark above the row, capped at inline.lines", function()
       config.setup({ inline = { lines = 3 } })
       local id = lines.render(buf, 2, { "a", "b", "c", "d" })
       local found = marks(buf)
       assert.equals(1, #found)
       assert.equals(id, found[1][1])
       assert.equals(2, found[1][2])
+      assert.is_true(found[1][4].virt_lines_above)
       assert.same({ "a", "b", "c" }, texts(found[1]))
+    end)
+
+    it("hangs them above the first row of a range, which runs to the last", function()
+      lines.render(buf, 3, { "a" }, { first_row = 1 })
+      local found = marks(buf)
+      assert.equals(1, #found)
+      assert.equals(1, found[1][2])
+      assert.is_true(found[1][4].virt_lines_above)
+      assert.equals(3, found[1][4].end_row)
+      assert.same({ 1, 3 }, { lines.range(buf) })
+    end)
+
+    it("scrolls a window at the top to show them above the first line", function()
+      vim.api.nvim_win_set_cursor(0, { 1, 0 })
+      lines.render(buf, 1, { "a", "b" }, { first_row = 0 })
+      assert.equals(2, vim.fn.winsaveview().topfill)
+      lines.render(buf, nil, { "a", "b", "c" })
+      assert.equals(3, vim.fn.winsaveview().topfill)
     end)
 
     it("honours a smaller cap", function()
@@ -131,24 +150,40 @@ describe("inline lines", function()
       assert.same({ exact }, texts(marks(buf)[1]))
     end)
 
-    it("draws in the dim group, and an ask item in the asking one", function()
-      lines.render(buf, 2, { "a", "b" })
-      local plain = marks(buf)[1][4].virt_lines
-      assert.equals("FloatingClaudeInline", plain[1][1][2])
-      assert.equals("FloatingClaudeInline", plain[2][1][2])
-      lines.render(buf, 2, { "a", { text = "b", ask = true } })
-      local asked = marks(buf)[1][4].virt_lines
-      assert.equals("b", asked[2][1][1])
-      assert.equals("FloatingClaudeInline", asked[1][1][2])
-      assert.equals("FloatingClaudeInlineAsk", asked[2][1][2])
+    it("draws who said what in a group of its own, and an ask item in the asking one", function()
+      config.setup({ inline = { lines = 4 } })
+      lines.render(buf, 2, {
+        "▸ add a retry",
+        "Read net.lua",
+        "Claude: Added a retry.",
+        { text = "Claude is asking you something", ask = true },
+      })
+      local virt = marks(buf)[1][4].virt_lines
+      assert.equals("▸ add a retry", virt[1][1][1])
+      assert.equals("FloatingClaudeInlinePrompt", virt[1][1][2])
+      assert.equals("FloatingClaudeInlineNote", virt[2][1][2])
+      assert.equals("FloatingClaudeInline", virt[3][1][2])
+      assert.equals("FloatingClaudeInlineAsk", virt[4][1][2])
+    end)
+
+    it("takes the kind an item says it is over what its text looks like", function()
+      lines.render(buf, 2, {
+        { text = "a", kind = "prompt" },
+        { text = "b", kind = "claude" },
+        { text = "Claude: c", kind = "note" },
+      })
+      local virt = marks(buf)[1][4].virt_lines
+      assert.equals("FloatingClaudeInlinePrompt", virt[1][1][2])
+      assert.equals("FloatingClaudeInline", virt[2][1][2])
+      assert.equals("FloatingClaudeInlineNote", virt[3][1][2])
     end)
 
     it("takes an item as a table without ask, drawn like a string", function()
-      lines.render(buf, 2, { { text = "a" }, { text = "b", ask = false } })
+      lines.render(buf, 2, { { text = "Claude: a" }, { text = "b", ask = false } })
       local virt = marks(buf)[1][4].virt_lines
-      assert.same({ "a", "b" }, texts(marks(buf)[1]))
+      assert.same({ "Claude: a", "b" }, texts(marks(buf)[1]))
       assert.equals("FloatingClaudeInline", virt[1][1][2])
-      assert.equals("FloatingClaudeInline", virt[2][1][2])
+      assert.equals("FloatingClaudeInlineNote", virt[2][1][2])
     end)
 
     it("keeps an ask item the cap would cut, and drops the one before it", function()
@@ -156,7 +191,7 @@ describe("inline lines", function()
       lines.render(buf, 2, { "a", "b", { text = "ask", ask = true } })
       local found = marks(buf)[1]
       assert.same({ "a", "ask" }, texts(found))
-      assert.equals("FloatingClaudeInline", found[4].virt_lines[1][1][2])
+      assert.equals("FloatingClaudeInlineNote", found[4].virt_lines[1][1][2])
       assert.equals("FloatingClaudeInlineAsk", found[4].virt_lines[2][1][2])
     end)
 
@@ -194,20 +229,30 @@ describe("inline lines", function()
       assert.equals("…", vim.fn.strcharpart(got, vim.fn.strchars(got) - 1))
     end)
 
-    it("defines the groups as default links, the lines' apart from comments", function()
+    it("defines the groups as default links, Claude's apart from comments", function()
       lines.render(buf, 2, { "a" })
-      local plain = vim.api.nvim_get_hl(0, { name = "FloatingClaudeInline" })
-      assert.equals("DiagnosticVirtualTextInfo", plain.link)
-      assert.is_true(plain.default)
-      assert.equals("Question", vim.api.nvim_get_hl(0, { name = "FloatingClaudeInlineAsk" }).link)
+      local links = {
+        FloatingClaudeInline = "DiagnosticVirtualTextInfo",
+        FloatingClaudeInlinePrompt = "DiagnosticVirtualTextHint",
+        FloatingClaudeInlineNote = "Comment",
+        FloatingClaudeInlineAsk = "Question",
+        FloatingClaudeInlineChanged = "DiffChange",
+      }
+      for group, link in pairs(links) do
+        local hl = vim.api.nvim_get_hl(0, { name = group })
+        assert.equals(link, hl.link, group)
+        assert.is_true(hl.default, group)
+      end
     end)
 
-    it("draws in the group inline.highlight names; an ask item keeps its own", function()
-      config.setup({ inline = { highlight = "Search" } })
-      lines.render(buf, 2, { "a", { text = "b", ask = true } })
+    it("draws Claude's words in the group inline.highlight names; the rest keep theirs", function()
+      config.setup({ inline = { highlight = "Search", lines = 4 } })
+      lines.render(buf, 2, { "▸ x", "Claude: a", "note", { text = "b", ask = true } })
       local virt = marks(buf)[1][4].virt_lines
-      assert.equals("Search", virt[1][1][2])
-      assert.equals("FloatingClaudeInlineAsk", virt[2][1][2])
+      assert.equals("FloatingClaudeInlinePrompt", virt[1][1][2])
+      assert.equals("Search", virt[2][1][2])
+      assert.equals("FloatingClaudeInlineNote", virt[3][1][2])
+      assert.equals("FloatingClaudeInlineAsk", virt[4][1][2])
     end)
   end)
 
@@ -218,7 +263,8 @@ describe("inline lines", function()
       assert.equals(id, lines.render(buf, nil, { "b", "c" }))
       local found = marks(buf)
       assert.equals(1, #found)
-      assert.equals(4, found[1][2])
+      assert.equals(3, found[1][2])
+      assert.is_true(found[1][4].virt_lines_above)
       assert.same({ "b", "c" }, texts(found[1]))
       local first, last = lines.range(buf)
       assert.equals(3, first)
@@ -229,7 +275,7 @@ describe("inline lines", function()
       lines.render(buf, 2, { "a" }, { first_row = 1 })
       vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "new", "newer" })
       lines.render(buf, 2, { "b" }, { first_row = 1 })
-      assert.equals(2, marks(buf)[1][2])
+      assert.equals(1, marks(buf)[1][2])
     end)
 
     it("draws nothing and returns nil when there are no lines to keep", function()
@@ -274,6 +320,30 @@ describe("inline lines", function()
     end)
   end)
 
+  describe("move", function()
+    it("hangs the same lines over another range", function()
+      lines.render(buf, 2, { "▸ a", "Claude: b" }, { first_row = 1 })
+      lines.move(buf, 0, 3)
+      local found = marks(buf)
+      assert.equals(1, #found)
+      assert.equals(0, found[1][2])
+      assert.is_true(found[1][4].virt_lines_above)
+      assert.same({ "▸ a", "Claude: b" }, texts(found[1]))
+      assert.same({ 0, 3 }, { lines.range(buf) })
+    end)
+
+    it("clamps to the buffer, and does nothing with no lines shown", function()
+      lines.render(buf, 2, { "a" })
+      lines.move(buf, 4, 99)
+      assert.same({ 4, 5 }, { lines.range(buf) })
+      lines.clear(buf)
+      assert.has_no.errors(function()
+        lines.move(buf, 0, 1)
+      end)
+      assert.same({}, marks(buf))
+    end)
+  end)
+
   describe("range", function()
     it("is nil with nothing shown", function()
       assert.is_nil(lines.range(buf))
@@ -293,6 +363,14 @@ describe("inline lines", function()
       lines.render(buf, 3, { "a" }, { first_row = 1 })
       vim.api.nvim_buf_set_lines(buf, 0, 1, false, {})
       assert.same({ 0, 2 }, { lines.range(buf) })
+    end)
+
+    it("grows with a line put inside it, and not with one put just after it", function()
+      lines.render(buf, 3, { "a" }, { first_row = 1 })
+      vim.api.nvim_buf_set_lines(buf, 3, 3, false, { "inside" })
+      assert.same({ 1, 4 }, { lines.range(buf) })
+      vim.api.nvim_buf_set_lines(buf, 5, 5, false, { "after" })
+      assert.same({ 1, 4 }, { lines.range(buf) })
     end)
 
     it("never starts above the first row", function()

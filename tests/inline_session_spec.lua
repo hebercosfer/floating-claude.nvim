@@ -846,15 +846,15 @@ describe("inline session mode", function()
       vim.api.nvim_del_augroup_by_id(group)
       assert.equals("#L3-5 " .. request.FRAME .. "add a retry", prompt_of():match("#.*$"))
       local row, items = shown(buf)
-      assert.equals(4, row)
+      assert.equals(2, row)
       assert.same({ "▸ add a retry" }, items)
       assert.same({ 2, 4 }, { lines.range(buf) })
     end)
 
-    it("shows the instruction under the range, from the last row of it", function()
+    it("shows the instruction above the range, from the first row of it", function()
       ask("add a retry")
       local row, items = shown(buf)
-      assert.equals(3, row)
+      assert.equals(1, row)
       assert.same({ "▸ add a retry" }, items)
       assert.same({ 1, 3 }, { lines.range(buf) })
     end)
@@ -1418,7 +1418,8 @@ describe("inline session mode", function()
       session.inject(submitted())
       session.inject({ event = "Stop", at = clock, message = "Added a retry." })
       local row, items = shown(buf)
-      assert.equals(4, row)
+      -- Above the range's first row, which the new line moved down.
+      assert.equals(2, row)
       assert.same({ "▸ add a retry", "Claude: Added a retry." }, items)
     end)
 
@@ -1467,6 +1468,176 @@ describe("inline session mode", function()
       inline.clear(other)
       vim.api.nvim_buf_delete(other, { force = true })
       assert.is_true(session.inline_active())
+    end)
+  end)
+
+  -- With edits allowed without asking (auto, acceptEdits), Claude writes the
+  -- file on disk and no diff ever opens: the buffer is brought up to date from
+  -- the PostToolUse that says so.
+  describe("a file Claude writes during the turn", function()
+    local reload = require("floating-claude.inline.reload")
+    local ON_DISK =
+      "the file changed on disk · :e! loads Claude's edit, dropping your unsaved changes"
+
+    -- Each write a second later than the last, so none looks like the one
+    -- before it to :checktime, even at the same size.
+    local writes = 0
+    local function claude_writes(path, content)
+      vim.fn.writefile(content, path)
+      writes = writes + 1
+      local later = os.time() + 5 + writes * 2
+      vim.uv.fs_utime(path, later, later)
+    end
+
+    -- Wide enough for the note, which the lines would otherwise cut.
+    local columns
+    before_each(function()
+      columns = vim.o.columns
+      vim.o.columns = 120
+    end)
+    after_each(function()
+      vim.o.columns = columns
+    end)
+
+    local function wrote(path, tool, input)
+      session.inject({
+        event = "PostToolUse",
+        at = clock,
+        tool_name = tool or "Edit",
+        tool_input = input or { file_path = path },
+      })
+    end
+
+    local function content(b)
+      return vim.api.nvim_buf_get_lines(b or buf, 0, -1, false)
+    end
+
+    local function flashed(b)
+      return #vim.api.nvim_buf_get_extmarks(b or buf, reload.ns, 0, -1, {})
+    end
+
+    it("is loaded into its buffer at once, the change flashed, the lines above it", function()
+      ask("add a comment above these lines")
+      session.inject(submitted())
+      claude_writes(file, { "one", "-- a comment", "two", "three", "four", "five" })
+      wrote(file)
+      assert.same({ "one", "-- a comment", "two", "three", "four", "five" }, content())
+      assert.is_false(vim.bo[buf].modified)
+      assert.equals(1, flashed())
+      -- The comment joined the range, and the lines hang above it.
+      assert.same({ 1, 4 }, { lines.range(buf) })
+      assert.equals(1, (shown(buf)))
+      session.inject({ event = "Stop", at = clock, message = "Added a comment." })
+      assert.same({ "▸ add a comment above these lines", "Claude: Added a comment." }, texts(buf))
+    end)
+
+    it("is loaded for a Write or a MultiEdit too, by a path relative to Claude's cwd", function()
+      state.cwd = vim.fn.fnamemodify(file, ":h")
+      ask("rewrite it")
+      session.inject(submitted())
+      claude_writes(file, { "ONE", "two", "three", "four", "five" })
+      wrote(nil, "Write", { file_path = "net.lua", content = "ONE…" })
+      assert.same({ "ONE", "two", "three", "four", "five" }, content())
+      claude_writes(file, { "ONE", "TWO", "three", "four", "five" })
+      wrote(file, "MultiEdit")
+      assert.same({ "ONE", "TWO", "three", "four", "five" }, content())
+      state.cwd = nil
+    end)
+
+    it("is loaded into another buffer Claude writes, which has no lines", function()
+      local other_file = vim.fn.fnamemodify(file, ":h") .. "/util.lua"
+      vim.fn.writefile({ "a" }, other_file)
+      vim.cmd("badd " .. vim.fn.fnameescape(other_file))
+      local other = vim.fn.bufnr(other_file)
+      vim.fn.bufload(other)
+      ask("move the helper out")
+      session.inject(submitted())
+      claude_writes(other_file, { "a", "b" })
+      wrote(other_file)
+      assert.same({ "a", "b" }, content(other))
+      assert.equals(1, flashed(other))
+      assert.same({}, vim.api.nvim_buf_get_extmarks(other, lines.ns, 0, -1, {}))
+      vim.api.nvim_buf_delete(other, { force = true })
+    end)
+
+    it("is left alone in a buffer you changed since, and the lines say so", function()
+      ask("add a comment")
+      session.inject(submitted())
+      vim.api.nvim_buf_set_lines(buf, 4, 5, false, { "FIVE" })
+      claude_writes(file, { "one", "-- a comment", "two", "three", "four", "five" })
+      wrote(file)
+      assert.same({ "one", "two", "three", "four", "FIVE" }, content())
+      assert.equals(0, flashed())
+      assert.same({ "▸ add a comment", ON_DISK }, texts(buf))
+      session.inject({ event = "Stop", at = clock, message = "Added a comment." })
+      assert.same({ "▸ add a comment", ON_DISK, "Claude: Added a comment." }, texts(buf))
+    end)
+
+    it("names another file you changed, said once however often it is written", function()
+      local other_file = vim.fn.fnamemodify(file, ":h") .. "/util.lua"
+      vim.fn.writefile({ "a" }, other_file)
+      vim.cmd("badd " .. vim.fn.fnameescape(other_file))
+      local other = vim.fn.bufnr(other_file)
+      vim.fn.bufload(other)
+      vim.api.nvim_buf_set_lines(other, 0, 1, false, { "A" })
+      ask("move the helper out")
+      session.inject(submitted())
+      claude_writes(other_file, { "a", "b" })
+      wrote(other_file)
+      wrote(other_file)
+      assert.same({
+        "▸ move the helper out",
+        "util.lua changed on disk · :e! loads Claude's edit, dropping your unsaved changes",
+      }, texts(buf))
+      vim.api.nvim_buf_delete(other, { force = true })
+    end)
+
+    it("is nothing before the turn is the request's, or for a tool that writes nothing", function()
+      ask("add a comment")
+      claude_writes(file, { "one", "-- a comment", "two", "three", "four", "five" })
+      -- Sent, not yet taken: the turn ahead's write is not this request's.
+      wrote(file)
+      assert.same({ "one", "two", "three", "four", "five" }, content())
+      session.inject(submitted())
+      wrote(file, "Read")
+      assert.same({ "one", "two", "three", "four", "five" }, content())
+      assert.equals(0, flashed())
+    end)
+
+    it("still takes the record in when the reload throws, and says so", function()
+      stub(reload, "reload", function()
+        error("boom")
+      end)
+      ask("add a comment")
+      session.inject(submitted())
+      permission()
+      assert.same({ "▸ add a comment", ASKING }, texts(buf))
+      wrote(file)
+      -- The PostToolUse still ended the question, as request.on_record says.
+      assert.same({ "▸ add a comment" }, texts(buf))
+      assert.equals(1, #notes)
+      assert.is_truthy(notes[1][1]:find("boom", 1, true))
+      assert.equals(vim.log.levels.WARN, notes[1][2])
+    end)
+
+    it("is nothing for a file with no buffer", function()
+      ask("add a comment")
+      session.inject(submitted())
+      assert.has_no.errors(function()
+        wrote(vim.fn.fnamemodify(file, ":h") .. "/nowhere.lua")
+      end)
+      assert.same({}, notes)
+    end)
+
+    it("is not taken for a change of yours once the turn is over", function()
+      config.setup({ inline = { linger_ms = false } })
+      ask("add a comment")
+      session.inject(submitted())
+      claude_writes(file, { "one", "-- a comment", "two", "three", "four", "five" })
+      wrote(file)
+      session.inject({ event = "Stop", at = clock, message = "Added a comment." })
+      vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+      assert.is_not_nil(shown(buf))
     end)
   end)
 
@@ -1581,6 +1752,23 @@ describe("inline session mode", function()
       vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
       assert.is_false(gone(), "the reload was taken for a change of yours")
       assert.is_true(vim.wait(1000, gone, 10))
+    end)
+
+    it("say so when a diff closes on a buffer you changed, which is not reloaded", function()
+      local columns = vim.o.columns
+      vim.o.columns = 120
+      ask("add a retry")
+      session.inject(submitted())
+      diff_open = true
+      session.inject({ event = "Stop", at = clock, message = "Added a retry." })
+      diff_open = false
+      begun.on_change("modified")
+      assert.same({
+        "▸ add a retry",
+        "the file changed on disk · :e! loads Claude's edit, dropping your unsaved changes",
+        "Claude: Added a retry.",
+      }, texts(buf))
+      vim.o.columns = columns
     end)
 
     it("go once a diff closes after a later request in another buffer has begun", function()

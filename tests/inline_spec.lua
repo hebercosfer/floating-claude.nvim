@@ -76,11 +76,11 @@ describe("inline", function()
       assert.same({ 3, 0 }, vim.api.nvim_win_get_config(wins[1]).bufpos)
     end)
 
-    it("shows the instruction under the range once submitted", function()
+    it("shows the instruction above the range once submitted", function()
       inline.ask({ line1 = 2, line2 = 4, mode = "headless" })
       typed("add a retry<CR>")
       local row, items = shown(buf)
-      assert.equals(3, row)
+      assert.equals(1, row)
       assert.same(
         { "▸ add a retry", "thinking… · :FloatingClaudeInline clear cancels" },
         items
@@ -121,7 +121,8 @@ describe("inline", function()
       inline.ask({ line1 = 4, line2 = 2, mode = "headless" })
       typed("add a retry<CR>")
       local row = shown(buf)
-      assert.equals(3, row)
+      assert.equals(1, row)
+      assert.same({ 1, 3 }, { lines.range(buf) })
     end)
   end)
 

@@ -23,8 +23,10 @@
 --      your window gets your file back, at once and once more on the next
 --      tick, before claudecode.nvim's cleanup can take the window with the
 --      buffer.
---   4. On ClaudeCodeDiffClosed: :checktime, the cursor on the change, and the
---      caller is told, so it can put its lines back where the code now is.
+--   4. On ClaudeCodeDiffClosed: the file is reloaded (reload.lua, which moves
+--      the lines with the code and flashes the change -- unless you changed
+--      the buffer since, when it is left alone), the cursor on the change, and
+--      the caller is told how it went.
 --
 -- Step 3 reaches into claudecode.nvim's internals: `_get_active_diffs()` and a
 -- diff's `resolution_callback`, for it has no event for an answered diff.
@@ -41,6 +43,7 @@
 local compat = require("floating-claude.compat")
 local config = require("floating-claude.config")
 local lines = require("floating-claude.inline.lines")
+local reload = require("floating-claude.inline.reload")
 
 local M = {}
 
@@ -50,7 +53,8 @@ local GROUP = "FloatingClaudeInlineDiff"
 ---@field file string the file the request is about
 ---@field win integer the window it was asked from
 ---@field buf integer that file's buffer
----@field on_change fun() called once a handed diff has closed and the file is reloaded
+---@field on_change fun(how: "reloaded"|"unchanged"|"modified"|nil) called once a handed
+---  diff has closed and the file is reloaded, or left alone ("modified": you changed it)
 ---@field items (fun(): floating_claude.InlineItem[])|nil what the inline lines say, to
 ---  draw them in the diff buffer too
 
@@ -130,7 +134,7 @@ end
 
 -- Draw the inline lines in the diff buffer: your file's buffer, which carries
 -- them, is out of sight while the diff holds the window. `at` hangs them anew
--- under the first hunk; without it they stay put and only their text changes.
+-- above the first hunk; without it they stay put and only their text changes.
 ---@param h floating_claude.InlineHandoff
 ---@param at boolean
 local function draw(h, at)
@@ -354,11 +358,13 @@ local function on_closed(ev)
       pcall(vim.api.nvim_win_set_buf, c.win, c.buf)
     end
   end
+  local how
   if valid_buf(c.buf) then
-    pcall(vim.cmd, "checktime " .. c.buf)
+    local done, result = pcall(reload.reload, c.buf)
+    how = done and result or nil
   end
   cursor_to_change(h)
-  local ok, err = pcall(c.on_change)
+  local ok, err = pcall(c.on_change, how)
   if not ok then
     vim.notify("floating-claude: " .. tostring(err), vim.log.levels.WARN)
   end
