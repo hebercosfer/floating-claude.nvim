@@ -406,13 +406,13 @@ local function session_gap()
   end
 end
 
--- Where a request goes now: the mode it runs in, with the note the lines carry
--- if it was sent there for want of a session, or why it cannot go at all.
 ---@class floating_claude.InlineRoute
 ---@field mode "session"|"headless"|nil nil when the request cannot go
 ---@field note string|nil
 ---@field why string|nil
 
+-- Where a request goes now: the mode it runs in, with the note the lines carry
+-- if it was sent there for want of a session, or why it cannot go at all.
 ---@param ctx floating_claude.InlineContext
 ---@return floating_claude.InlineRoute
 local function route(ctx)
@@ -428,7 +428,7 @@ local function route(ctx)
   end
   -- Asked for the session by name, a request gets it or is told why not. Left
   -- to `inline.mode`, it goes to a `claude -p` if `inline.fallback` allows.
-  if ctx.explicit or config.options.inline.fallback ~= "headless" then
+  if ctx.explicit or not config.inline_fallback() then
     return { why = why }
   end
   return { mode = "headless", note = note }

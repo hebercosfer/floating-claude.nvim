@@ -35,13 +35,32 @@ function M.inline(cmd, cli)
     return
   end
 
-  -- The command a headless request runs ------------------------------------------
   local headless = options.mode == "headless"
+
+  -- inline.fallback ---------------------------------------------------------------
   -- Whether a request on the key that session mode cannot take goes to a
   -- `claude -p` instead of being refused. In headless mode there is no such request.
-  local fallback = not headless and options.fallback == "headless"
+  local on, recognised = config.inline_fallback()
+  local fallback = not headless and on
+  if not recognised then
+    local effect = headless
+        and 'it changes nothing while inline.mode = "headless", where no request waits on a session'
+      or "with no Claude session to take a request, it is refused rather than asked of a `claude -p`"
+    health.warn(
+      ("inline.fallback = %s is not recognised, so it is treated as false: %s"):format(
+        vim.inspect(options.fallback),
+        effect
+      ),
+      {
+        'Set inline.fallback to "headless" (true is the same) to ask a `claude -p` instead, or to false to refuse',
+      }
+    )
+  end
+
+  -- The command a headless request runs ------------------------------------------
   local name = type(options.headless.cmd) == "table" and options.headless.cmd[1] or nil
-  if name and vim.fn.executable(name) == 1 then
+  local runnable = name ~= nil and vim.fn.executable(name) == 1
+  if runnable then
     local msg = ("`%s` is an executable, so `:FloatingClaudeInline headless` can run a request"):format(
       name
     )
@@ -51,20 +70,33 @@ function M.inline(cmd, cli)
       health.info(msg)
     end
   else
-    local msg = name
-        and ("`%s` (inline.headless.cmd) is not an executable, so a headless request cannot run"):format(
-          name
-        )
-      or "inline.headless.cmd names no command, so a headless request cannot run"
+    local problem = name and ("`%s` (inline.headless.cmd) is not an executable"):format(name)
+      or "inline.headless.cmd names no command"
     local advice =
       { "Install the Claude Code CLI, or set inline.headless.cmd to the command that runs it" }
     if headless then
-      health.warn(msg .. '; with inline.mode = "headless" every request on the key fails', advice)
+      health.warn(
+        problem
+          .. ', so a headless request cannot run; with inline.mode = "headless" every request on the key fails',
+        advice
+      )
+    elseif fallback then
+      -- The request is not refused: route() does not look at the command, so it
+      -- goes headless and fails there, on the lines, where the process cannot start.
+      local fails = name and ('it fails with "cannot run %s"'):format(name) or "it fails"
+      table.insert(advice, "Or set inline.fallback = false, if refusing is what you want")
+      health.warn(
+        ("inline.fallback is on, but %s: with no Claude session to take it (not running, or not heard through its hooks), a request on the key still goes to a `claude -p`, which cannot start, so %s on the lines instead of answering"):format(
+          problem,
+          fails
+        ),
+        advice
+      )
     else
-      local also = fallback
-          and ", but inline.fallback runs a request this way when there is no session"
-        or ""
-      health.info(msg .. " (session mode, the default, does not need it" .. also .. ")")
+      health.info(
+        problem
+          .. ", so a headless request cannot run (session mode, the default, does not need it)"
+      )
     end
   end
 
@@ -79,9 +111,17 @@ function M.inline(cmd, cli)
 
   -- Claude's hooks ---------------------------------------------------------------
   local function without_hooks(why)
-    local lost = fallback
-        and "so a request on the key is asked of a separate `claude -p` (inline.fallback) until it is, and `:FloatingClaudeInline session` refuses"
-      or "so inline mode refuses every session request until it is"
+    local lost
+    if fallback and runnable then
+      lost =
+        "so a request on the key is asked of a separate `claude -p` (inline.fallback) until it is, and `:FloatingClaudeInline session` refuses"
+    elseif fallback then
+      -- Not a refusal: the request goes to the `claude -p` that cannot start.
+      lost =
+        "so a request on the key still goes to a `claude -p` (inline.fallback), which cannot run (see above) and fails, until it is, and `:FloatingClaudeInline session` refuses"
+    else
+      lost = "so inline mode refuses every session request until it is"
+    end
     warn(
       ("Claude is not heard through its hooks (%s), %s"):format(why or "no reason given", lost),
       {

@@ -1250,6 +1250,21 @@ describe("inline headless request", function()
         vim.cmd("normal! u")
       end)
 
+      it("goes all the same when the command cannot run, and fails on the lines", function()
+        -- What :checkhealth warns of: the request is not refused, it fails.
+        config.setup({
+          inline = { mode = "session", headless = { cmd = { "/nonexistent/claude" } } },
+        })
+        submit_text = "what is this"
+        inline.ask({ line1 = 2, line2 = 4 })
+        wait_line("Claude: cannot run /nonexistent/claude")
+        assert.same(
+          { "▸ what is this", "Claude: cannot run /nonexistent/claude", NO_SESSION },
+          texts()
+        )
+        assert.same({}, notes)
+      end)
+
       it("is refused, with the reason, when session mode was asked for", function()
         submit_text = "what is this"
         inline.ask({ line1 = 2, line2 = 4, mode = "session" })
