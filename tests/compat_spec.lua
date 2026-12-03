@@ -200,9 +200,19 @@ describe("compat", function()
   end)
 
   describe("cli_version_async", function()
+    local system
+
+    before_each(function()
+      system = vim.system
+    end)
+
+    -- Not after the spec body: a throw there would leave the stub in place.
+    after_each(function()
+      vim.system = system
+    end)
+
     it("runs the expanded binary with --version", function()
       local home = stub_home_cli("2.1.220 (Claude Code)")
-      local system = vim.system
       local argv
       vim.system = function(cmd, _, on_exit)
         argv = cmd
@@ -216,7 +226,6 @@ describe("compat", function()
       vim.wait(1000, function()
         return version ~= nil
       end)
-      vim.system = system
       assert.same({ home .. "/bin/claude", "--version" }, argv)
       assert.equals("2.1.220", version)
     end)
