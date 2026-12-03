@@ -1,4 +1,4 @@
--- The plugin's own highlight groups: the notification's, and the inline lines'.
+-- The plugin's own highlight groups: the notification's, and inline mode's.
 --
 -- Claude's TUI colours its status line, its bullets and its tool results, and
 -- none of that survives the trip into the notification: Neovim keeps a terminal
@@ -25,9 +25,14 @@ local GROUPS = {
   FloatingClaudePrompt = "Comment", -- the echo of what you typed
   FloatingClaudeMore = "Comment", -- the … marking what did not fit
   FloatingClaudeError = "DiagnosticError", -- a turn that failed (rate limit, API error)
-  -- The inline lines under your code: not Comment, which they would blend into.
+  -- The inline lines above your code, by who said what. Claude's words: not
+  -- Comment, which they would blend into.
   FloatingClaudeInline = "DiagnosticVirtualTextInfo",
+  FloatingClaudeInlinePrompt = "DiagnosticVirtualTextHint", -- the instruction you typed (▸)
+  FloatingClaudeInlineNote = "Comment", -- the plugin's own: the tool Claude runs, how it ended
   FloatingClaudeInlineAsk = "Question", -- the one where Claude is asking you something
+  -- The lines Claude's edit changed, flashed once it is loaded into the buffer.
+  FloatingClaudeInlineChanged = "DiffChange",
 }
 
 -- What a headless inline edit's review paints with. They are claudecode.nvim's own

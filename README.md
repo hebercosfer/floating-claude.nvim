@@ -56,16 +56,16 @@ opens right under the code. Type what you want and press `<CR>`:
 
 `<C-j>` adds a line instead of sending (so does `<S-CR>`, in a terminal that
 tells it apart from `<CR>`), `<Esc>` leaves insert mode, and `q` or `<Esc>` in
-normal mode cancels. The input closes, and the exchange carries on under the
-code as a few lines in a colour of their own:
+normal mode cancels. The input closes, and the exchange carries on above the
+code as a few lines, coloured by who said what:
 
 ```
- 12 │ local function fetch(url)
- 13 │   return http.get(url)
- 14 │ end
     ┊ ▸ add a retry with backoff
     ┊ Read net.lua
     ┊ Claude: I'll wrap http.get in a loop with…
+ 12 │ local function fetch(url)
+ 13 │   return http.get(url)
+ 14 │ end
 ```
 
 Your request is typed into the Claude the float is already running, so it joins
@@ -87,9 +87,21 @@ Once nothing is left for them to show — the request is over, and no review or
 diff of it is waiting for you — they go on their own: after `inline.linger_ms`
 (10 seconds; `false` keeps them until cleared), or at once when you start
 changing the buffer. Edits the plugin makes itself, an accepted review or a
-reloaded diff, do not count. They are drawn in `FloatingClaudeInline`, which
+reloaded diff, do not count. What you asked is drawn in
+`FloatingClaudeInlinePrompt`, Claude's words in `FloatingClaudeInline` (which
 links to `DiagnosticVirtualTextInfo` so they do not read as comments;
-`inline.highlight` names another group to draw them in.
+`inline.highlight` names another group for them), and the plugin's own notes —
+the tool Claude runs, how the request ended — in `FloatingClaudeInlineNote`.
+
+When Claude edits the file without asking first (its `auto` or `acceptEdits`
+permission mode), no diff opens: Claude writes the file on disk. The buffer is
+reloaded at once, the lines that changed flash for a moment
+(`FloatingClaudeInlineChanged`), and the cursor and the lines stay on the code
+they were on. So is any other file Claude writes during the request that you
+have open. A buffer you have changed since it was saved is never reloaded, for
+that would lose your change; the lines say `the file changed on disk · :e!
+loads Claude's edit, dropping your unsaved changes` instead (a plain `:e`
+refuses a modified buffer).
 
 Claude reads the file on disk, so a modified buffer is written (`:update`)
 before the request goes; if it cannot be written, the request stops and says
@@ -169,7 +181,7 @@ false`, or a claudecode.nvim without the unified layout).
 ### Headless mode
 
 `inline.mode = "headless"` sends the request to a `claude -p` of its own instead
-of the Claude the float is running. The input and the lines under the code are
+of the Claude the float is running. The input and the lines above the code are
 the same; what changes is where the request goes and how an edit lands. It
 needs neither Claude in the float, nor hooks, nor claudecode.nvim.
 `:FloatingClaudeInline headless` and `:FloatingClaudeInline session` run one
@@ -189,11 +201,11 @@ shows its latest paragraph, and `<CR>` on the lines opens the whole of it in a
 float that `q` closes:
 
 ```
+    ┊ ▸ what does this return?
+    ┊ Claude: The body of the response, or an error if the request fails.
  12 │ local function fetch(url)
  13 │   return http.get(url)
  14 │ end
-    ┊ ▸ what does this return?
-    ┊ Claude: The body of the response, or an error if the request fails.
 ```
 
 An **edit** lands the way `inline.headless.apply` says. With `"review"`, the
@@ -206,11 +218,11 @@ either key comes back after). Accept refuses to write over lines you changed in
 the meantime, and says so.
 
 ```
+    ┊ ▸ add a retry with backoff
+    ┊ accept <leader>aa · reject <leader>ad
  12 │ local function fetch(url)      ← struck through
  13 │   return http.get(url)         ←
  14 │ end                            ←
-    ┊ ▸ add a retry with backoff
-    ┊ accept <leader>aa · reject <leader>ad
       local function fetch(url)      ← added
         for attempt = 1, 3 do        ←
         …
@@ -311,15 +323,16 @@ inline = {
   -- Code queue it -- though still not over a draft you left in Claude's input,
   -- nor while Claude is asking you something.
   when_busy = "wait",
-  -- Virtual lines shown under the code, at most.
+  -- Virtual lines shown above the code, at most.
   lines = 3,
   -- How long, in ms, the lines stay once nothing is left for them to show:
   -- the request is over, and no review or diff of it waits for you. false
   -- keeps them until cleared. Either way, your first change to the buffer
   -- from then on takes them down.
   linger_ms = 10000,
-  -- The highlight group the lines are drawn in. Its default links to
-  -- DiagnosticVirtualTextInfo; Claude's question keeps FloatingClaudeInlineAsk.
+  -- The highlight group Claude's words on the lines are drawn in. Its default
+  -- links to DiagnosticVirtualTextInfo. Your instruction, the plugin's notes
+  -- and Claude's question keep their own groups.
   highlight = "FloatingClaudeInline",
   -- Rows the input grows to before it scrolls.
   max_input_height = 6,
@@ -336,7 +349,7 @@ inline = {
     -- The model to ask for: a name, or false for the CLI's default.
     model = false,
     -- How an edit lands. "review": nothing in the file changes until you
-    -- accept what shows under the code. "stream": written in as it arrives,
+    -- accept what shows below the code. "stream": written in as it arrives,
     -- in one undo block.
     apply = "review",
     -- Lines of the file sent either side of the selection.
@@ -663,8 +676,11 @@ defaults, for when claudecode.nvim has not.
 | `FloatingClaudePrompt`  | `Comment`        | the echo of what you typed              |
 | `FloatingClaudeMore`    | `Comment`        | the `…` marking what did not fit        |
 | `FloatingClaudeError`   | `DiagnosticError`| a turn that failed (rate limit, API error) |
-| `FloatingClaudeInline`  | `DiagnosticVirtualTextInfo` | the [inline lines](#inline-mode) under your code (`inline.highlight` picks another group) |
+| `FloatingClaudeInline`  | `DiagnosticVirtualTextInfo` | Claude's words on the [inline lines](#inline-mode) above your code (`inline.highlight` picks another group) |
+| `FloatingClaudeInlinePrompt` | `DiagnosticVirtualTextHint` | the one of them with what you asked (`▸ …`) |
+| `FloatingClaudeInlineNote` | `Comment`     | the plugin's own: the tool Claude runs, how the request ended, why it went headless |
 | `FloatingClaudeInlineAsk` | `Question`     | the one of them where Claude asks you something |
+| `FloatingClaudeInlineChanged` | `DiffChange` | the lines Claude's edit changed, for a moment after the file is reloaded |
 
 ```lua
 -- e.g. the timer without your colourscheme's italic comments
@@ -1044,7 +1060,7 @@ does not fail the run.
 | `terminal.lua`      | The big float, the job, minimize/restore                        |
 | `notification.lua`  | The corner notification window                                  |
 | `hooks/`            | Hearing Claude: the listener thread, its wire format, the session |
-| `inline/`           | Inline mode: the input, the lines under your code, the request, the diff in your window, and `headless/`, a `claude -p` of its own |
+| `inline/`           | Inline mode: the input, the lines above your code, the request, the diff in your window, and `headless/`, a `claude -p` of its own |
 | `attention.lua`     | What brings Claude back, and when                               |
 | `watcher.lua`       | Diffs, and the poll loop when reading the screen                |
 | `parser.lua`        | Reading Claude's screen: the status line, and the fallback      |

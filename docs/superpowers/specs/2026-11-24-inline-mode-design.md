@@ -587,8 +587,8 @@ mention whose range runs past the end of the file, and a path with spaces.
 
 ## After the first hand test
 
-The first try in a real Neovim led to six changes. Each one stands over what
-the sections above say.
+The first tries in a real Neovim led to these changes. Each one stands over
+what the sections above say.
 
 - **A. The prompt is framed.** Inside a session already about something else,
   `@file#L16 I would prefer this to be a remote branch` was answered as talk
@@ -634,6 +634,31 @@ the sections above say.
   by name and still refuses, and the other refusals (a request running, a
   buffer that is not a file, a draft, Claude asking) are not about there being
   no session, so they stand.
+- **G. The edit shows in the buffer, and the lines sit above the code.** In
+  Claude Code's `auto` (or `acceptEdits`) permission mode Claude never asks
+  before an edit, so claudecode.nvim's diff never opens: Claude writes the file
+  on disk, and the buffer kept the old text, for only a closed handed diff ran
+  `:checktime`. Now, from the request's `UserPromptSubmit` until it ends, a
+  live `PostToolUse` of `Edit`, `MultiEdit`, `Write` or `NotebookEdit` whose
+  `file_path` (`notebook_path`) is a loaded buffer -- the request's or any
+  other -- reloads it (`:checktime` with `autoread` on for that buffer alone,
+  so it never prompts and the fade takes it for a reload, not your change).
+  A reload leaves extmarks and the cursor on their old row numbers, so the old
+  and new lines are diffed: the lines, the cursor and the view follow their
+  code, a change just above or below the range joins it, and the changed lines
+  flash for 1.5 s (`FloatingClaudeInlineChanged`, linked to `DiffChange`). A
+  buffer modified since its save is not reloaded; the lines get the note `the
+  file changed on disk · :e! loads Claude's edit, dropping your unsaved
+  changes` (another file's names it) straight after the instruction -- `:e!`,
+  for a plain `:e` refuses a modified buffer (E37). A handed diff's close reloads the same way.
+  And the lines now hang **above** the range's first row (`virt_lines_above`,
+  on one extmark spanning the range, so a line put inside it grows it), in
+  both modes and in the handed diff; a headless review's new lines stay below
+  the range, so the old rows sit between the two. They are coloured by who
+  said what: `FloatingClaudeInlinePrompt` (`DiagnosticVirtualTextHint`) for the
+  `▸` instruction, `FloatingClaudeInline` / `inline.highlight` for `Claude:`
+  lines, `FloatingClaudeInlineNote` (`Comment`) for the plugin's own notes
+  (the tool Claude runs among them), `FloatingClaudeInlineAsk` for the ask.
 
 **Nothing pending** means the request has ended, no headless review waits for
 accept or reject, and no diff of the request is open in the window it was

@@ -798,11 +798,11 @@ describe("inline headless request", function()
       assert.is_false(vim.bo[buf].modifiable)
     end)
 
-    it("keeps the lines under the code it writes", function()
+    it("keeps the lines over the code it writes", function()
       ask("make it new", { events = { "EDIT\na\nb\nc\nd\n" } })
       wait_line("edited · u undoes it")
       assert.same({ "one", "a", "b", "c", "d", "five" }, text_of(buf))
-      assert.equals(4, (shown()))
+      assert.equals(1, (shown()))
       assert.same({ 1, 4 }, { lines.range(buf) })
     end)
 
@@ -941,7 +941,7 @@ describe("inline headless request", function()
         { "▸ add a retry", "thinking… · :FloatingClaudeInline clear cancels" },
         texts()
       )
-      assert.equals(3, (shown()))
+      assert.equals(1, (shown()))
     end)
 
     it("annotates the whole range, so <CR> acts anywhere in it", function()
