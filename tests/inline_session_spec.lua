@@ -422,6 +422,157 @@ describe("inline session mode", function()
       end)
     end)
 
+    -- A headless request is sent the lines, as they are in the buffer, and writes
+    -- nothing to disk first: it needs no file, which a session request does.
+    describe("in a buffer that is not a file", function()
+      local scratch
+
+      before_each(function()
+        scratch = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_buf_set_lines(scratch, 0, -1, false, { "alpha", "beta", "gamma" })
+        vim.api.nvim_set_current_buf(scratch)
+        state.buf = -1
+      end)
+
+      after_each(function()
+        -- This one may run after the spec's own, which has wiped `buf` by now.
+        pcall(inline.clear, scratch)
+        if vim.api.nvim_buf_is_valid(scratch) then
+          vim.api.nvim_buf_delete(scratch, { force = true })
+        end
+      end)
+
+      it("asks a claude -p when Claude is not running, which is meant", function()
+        key("add a retry", 1, 2)
+        assert.same({}, notes)
+        assert.equals(1, opened)
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NO_SESSION }, texts(scratch))
+        assert.is_truthy(starts[1].prompt:find("alpha", 1, true))
+        assert.is_truthy(starts[1].prompt:find("beta", 1, true))
+        assert.is_false(session.inline_active())
+      end)
+
+      it("asks a claude -p when Claude is not heard through its hooks, too", function()
+        unheard()
+        state.buf = claude
+        key("add a retry", 1, 2)
+        assert.same({}, notes)
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NOT_HEARD }, texts(scratch))
+      end)
+
+      it("is still refused with fallback = false: there is no session to ask either", function()
+        config.setup({ inline = { fallback = false } })
+        key("add a retry", 1, 2)
+        assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+        assert.equals(0, opened)
+        assert.equals(0, started)
+        assert.is_nil(shown(scratch))
+      end)
+    end)
+
+    -- `true` is the plain way to say "headless", and is read as it.
+    describe("with fallback = true", function()
+      before_each(function()
+        config.setup({ inline = { fallback = true } })
+      end)
+
+      it('behaves as "headless" when Claude is not running', function()
+        state.buf = -1
+        key("add a retry")
+        assert.same({}, notes)
+        assert.equals(1, opened)
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NO_SESSION }, texts(buf))
+      end)
+
+      it('behaves as "headless" when Claude is not heard through its hooks', function()
+        config.setup({ hooks = false, inline = { fallback = true } })
+        session.prepare({ "claude" }, "claude")
+        key("add a retry")
+        assert.same({}, notes)
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
+        assert.same({ "▸ add a retry", THINKING, NOT_HEARD }, texts(buf))
+      end)
+
+      it('behaves as "headless" at the submit too', function()
+        local on_submit
+        stub(input, "open", function(opts)
+          on_submit = opts.on_submit
+        end)
+        key(nil)
+        state.buf = -1
+        on_submit("add a retry")
+        assert.same({}, notes)
+        assert.equals(1, started)
+        assert.same({ "▸ add a retry", THINKING, NO_SESSION }, texts(buf))
+      end)
+
+      it("still refuses a session request asked for by name", function()
+        state.buf = -1
+        inline.ask({ line1 = 2, line2 = 4, mode = "session" })
+        assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+        assert.equals(0, started)
+        assert.is_nil(shown(buf))
+      end)
+    end)
+
+    -- Neither "headless", true nor false: it is not guessed at. It is off, and
+    -- :checkhealth says so (health_spec).
+    for _, value in ipairs({ "heedless", "session", "", 1 }) do
+      describe(
+        ("with fallback = %s, which is not recognised"):format(vim.inspect(value)),
+        function()
+          before_each(function()
+            config.setup({ inline = { fallback = value } })
+          end)
+
+          it("behaves as false when Claude is not running: refused, with the reason", function()
+            state.buf = -1
+            key("add a retry")
+            assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+            assert.equals(0, opened)
+            assert.equals(0, started)
+            assert.equals(0, #pasted)
+            assert.is_nil(shown(buf))
+          end)
+
+          it("behaves as false when Claude is not heard through its hooks", function()
+            config.setup({ hooks = false, inline = { fallback = value } })
+            session.prepare({ "claude" }, "claude")
+            key("add a retry")
+            assert.same({ { HOOKS, vim.log.levels.WARN } }, notes)
+            assert.equals(0, opened)
+            assert.equals(0, started)
+            assert.is_nil(shown(buf))
+          end)
+
+          it("behaves as false at the submit too", function()
+            local on_submit
+            stub(input, "open", function(opts)
+              on_submit = opts.on_submit
+            end)
+            key(nil)
+            state.buf = -1
+            on_submit("add a retry")
+            assert.same({ { NOT_RUNNING, vim.log.levels.WARN } }, notes)
+            assert.equals(0, started)
+          end)
+
+          it("still sends a request to a session that can take it", function()
+            key("add a retry")
+            assert.equals(1, #pasted)
+            assert.equals(0, started)
+          end)
+        end
+      )
+    end
+
     describe("with fallback = false", function()
       before_each(function()
         config.setup({ inline = { fallback = false } })

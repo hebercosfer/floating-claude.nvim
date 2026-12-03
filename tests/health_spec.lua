@@ -13,6 +13,8 @@ local state = require("floating-claude.state")
 
 describe("health: inline mode", function()
   local reported, saved, buffers, answers, asked, claudecode
+  -- Which commands are executables: what is installed here is not the spec's say.
+  local executable, found
 
   -- What the section said, in order.
   local function say(level)
@@ -73,11 +75,16 @@ describe("health: inline mode", function()
     session.info = function()
       return { active = true, port = 40321 }
     end
+    executable, found = vim.fn.executable, { claude = true }
+    vim.fn.executable = function(name)
+      return found[name] and 1 or 0
+    end
     config.setup({})
     keymaps.apply()
   end)
 
   after_each(function()
+    vim.fn.executable = executable
     for _, level in ipairs({ "start", "ok", "warn", "info", "error" }) do
       vim.health[level] = saved[level]
     end
@@ -248,6 +255,89 @@ describe("health: inline mode", function()
     end)
   end)
 
+  describe("inline.fallback", function()
+    local function unheard()
+      claude_running()
+      session.info = function()
+        return { active = false, reason = "hooks = false in setup()" }
+      end
+    end
+
+    for _, value in ipairs({ "headless", true, false }) do
+      it(("says nothing of it when it is %s"):format(vim.inspect(value)), function()
+        config.setup({ inline = { fallback = value } })
+        health.inline()
+        assert.same({}, lines("warn"))
+        assert.is_nil(mentions(reported, "not recognised"))
+      end)
+    end
+
+    it('treats true as "headless"', function()
+      config.setup({ inline = { fallback = true } })
+      unheard()
+      health.inline()
+      local warn = mentions(lines("warn"), "hooks = false in setup()")
+      assert.truthy(warn)
+      assert.truthy(warn.msg:find("claude -p", 1, true))
+      assert.is_nil(warn.msg:find("refuses every session request", 1, true))
+    end)
+
+    for _, value in ipairs({ "heedless", "session", "", 1, {} }) do
+      describe(("with %s"):format(vim.inspect(value)), function()
+        before_each(function()
+          config.setup({ inline = { fallback = value } })
+        end)
+
+        it("warns that it is not recognised, and what is accepted", function()
+          health.inline()
+          local warn = mentions(lines("warn"), "inline.fallback")
+          assert.truthy(warn, "the value was not called out")
+          assert.truthy(warn.msg:find("not recognised", 1, true))
+          assert.truthy(warn.msg:find(vim.inspect(value), 1, true), "the value was not shown")
+          assert.truthy(warn.msg:find("treated as false", 1, true), "what it does was not said")
+          local advice = table.concat(warn.advice or {}, " ")
+          assert.truthy(advice:find('"headless"', 1, true))
+          assert.truthy(advice:find("true", 1, true))
+          assert.truthy(advice:find("false", 1, true))
+        end)
+
+        it(
+          "is treated as false: a request with no hooks is refused, not asked elsewhere",
+          function()
+            unheard()
+            health.inline()
+            local warn = mentions(lines("warn"), "hooks = false in setup()")
+            assert.truthy(warn)
+            assert.truthy(warn.msg:find("refuses every session request", 1, true))
+            assert.is_nil(warn.msg:find("claude -p", 1, true))
+          end
+        )
+
+        it("does not also warn that the fallback cannot run its command", function()
+          found.claude = false
+          health.inline()
+          assert.equals(1, #vim.tbl_filter(function(r)
+            return r.msg:find("inline.fallback", 1, true)
+          end, lines("warn")))
+          assert.is_nil(mentions(lines("warn"), "is on, but"))
+        end)
+      end)
+    end
+
+    it("warns of a value it does not recognise in headless mode too, without a refusal", function()
+      config.setup({ inline = { mode = "headless", fallback = "heedless" } })
+      health.inline()
+      local warn = mentions(lines("warn"), "not recognised")
+      assert.truthy(warn)
+      assert.truthy(warn.msg:find('"heedless"', 1, true))
+      assert.truthy(warn.msg:find("treated as false", 1, true))
+      -- With the mode headless no request waits on a session, so none is refused.
+      assert.is_nil(warn.msg:find("refused", 1, true))
+      assert.truthy(warn.msg:find('inline.mode = "headless"', 1, true))
+      assert.truthy(warn.advice and #warn.advice > 0)
+    end)
+  end)
+
   describe("the unified diff", function()
     it("warns that edits open in claudecode.nvim's own layout, in a new tab", function()
       answers.unified = false
@@ -330,21 +420,8 @@ describe("health: inline mode", function()
     end)
   end)
   describe("the command a headless request runs", function()
-    local executable, found
-
-    before_each(function()
-      executable = vim.fn.executable
-      found = { claude = true }
-      vim.fn.executable = function(name)
-        return found[name] and 1 or 0
-      end
-    end)
-
-    after_each(function()
-      vim.fn.executable = executable
-    end)
-
-    it("is information, not a warning, while session mode is the default", function()
+    it("is information, not a warning, with session mode the default and no fallback", function()
+      config.setup({ inline = { fallback = false } })
       found.claude = false
       health.inline()
       assert.same({}, lines("warn"))
@@ -352,23 +429,113 @@ describe("health: inline mode", function()
       assert.truthy(info)
       assert.truthy(info.msg:find("not an executable", 1, true))
       assert.truthy(info.msg:find("session mode", 1, true))
-    end)
-
-    it("says the fallback needs it, while inline.fallback is on", function()
-      found.claude = false
-      health.inline()
-      local info = mentions(lines("info"), "`claude`")
-      assert.truthy(info)
-      assert.truthy(info.msg:find("inline.fallback", 1, true))
-    end)
-
-    it("leaves the fallback out of it with fallback = false", function()
-      config.setup({ inline = { fallback = false } })
-      found.claude = false
-      health.inline()
-      local info = mentions(lines("info"), "`claude`")
-      assert.truthy(info)
       assert.is_nil(info.msg:find("inline.fallback", 1, true))
+    end)
+
+    describe("while inline.fallback is on", function()
+      it("warns, with what is lost and a way back, when it cannot run", function()
+        found.claude = false
+        health.inline()
+        local warn = mentions(lines("warn"), "inline.fallback")
+        assert.truthy(warn, "the fallback was not said to be lost")
+        assert.truthy(warn.msg:find("`claude`", 1, true))
+        assert.truthy(warn.msg:find("inline.headless.cmd", 1, true))
+        -- What happens is not a refusal: the request goes, and fails on the lines.
+        assert.truthy(warn.msg:find("still", 1, true), "what happens instead was not said")
+        assert.truthy(warn.msg:find("claude -p", 1, true))
+        assert.truthy(
+          warn.msg:find('"cannot run claude"', 1, true),
+          "what the lines say was not given"
+        )
+        assert.is_nil(warn.msg:find("refused", 1, true))
+        local advice = table.concat(warn.advice or {}, " ")
+        assert.truthy(advice:find("inline.headless.cmd", 1, true), "no way back was given")
+        assert.truthy(advice:find("inline.fallback = false", 1, true))
+      end)
+
+      it("warns the same when no command is named", function()
+        config.setup({ inline = { headless = { cmd = {} } } })
+        health.inline()
+        local warn = mentions(lines("warn"), "inline.fallback")
+        assert.truthy(warn)
+        assert.truthy(warn.msg:find("names no command", 1, true))
+        assert.is_nil(warn.msg:find("refused", 1, true))
+        assert.truthy(warn.advice and #warn.advice > 0)
+      end)
+
+      it("says it once: the information it would repeat is left out", function()
+        found.claude = false
+        health.inline()
+        assert.is_nil(mentions(lines("info"), "`claude`"))
+        assert.is_nil(mentions(lines("info"), "does not need it"))
+        assert.equals(1, #vim.tbl_filter(function(r)
+          return r.msg:find("not an executable", 1, true)
+        end, reported))
+      end)
+
+      it(
+        "does not say, anywhere, that the fallback runs a request or that it is refused",
+        function()
+          found.claude = false
+          health.inline()
+          for _, r in ipairs(reported) do
+            assert.is_nil(r.msg:find("runs a request", 1, true), r.msg)
+            assert.is_nil(r.msg:find("is refused", 1, true), r.msg)
+          end
+        end
+      )
+
+      it("does not warn when the command can run", function()
+        health.inline()
+        assert.same({}, lines("warn"))
+      end)
+
+      it("warns the same with fallback = true", function()
+        config.setup({ inline = { fallback = true } })
+        found.claude = false
+        health.inline()
+        assert.truthy(mentions(lines("warn"), "inline.fallback"))
+      end)
+
+      it(
+        "says about hooks that a claude -p that cannot run fails, not that it stands in",
+        function()
+          found.claude = false
+          claude_running()
+          session.info = function()
+            return { active = false, reason = "hooks = false in setup()" }
+          end
+          health.inline()
+          local warn = mentions(lines("warn"), "hooks = false in setup()")
+          assert.truthy(warn)
+          assert.truthy(warn.msg:find("fails", 1, true))
+          assert.truthy(warn.msg:find("cannot run", 1, true))
+          assert.truthy(warn.msg:find(":FloatingClaudeInline session", 1, true))
+          -- Neither the plain fallback's promise nor a refusal that does not happen.
+          assert.is_nil(warn.msg:find("separate", 1, true))
+          assert.is_nil(warn.msg:find("refuses every session request", 1, true))
+        end
+      )
+
+      it("still says about hooks that a claude -p stands in, when it can run", function()
+        claude_running()
+        session.info = function()
+          return { active = false, reason = "hooks = false in setup()" }
+        end
+        health.inline()
+        local warn = mentions(lines("warn"), "hooks = false in setup()")
+        assert.truthy(warn)
+        assert.truthy(warn.msg:find("claude -p", 1, true))
+        assert.is_nil(warn.msg:find("refuses every session request", 1, true))
+      end)
+    end)
+
+    it("does not warn about the fallback in headless mode, where there is none", function()
+      config.setup({ inline = { mode = "headless" } })
+      found.claude = false
+      health.inline()
+      assert.is_nil(mentions(lines("warn"), "inline.fallback"))
+      assert.truthy(mentions(lines("warn"), "every request on the key fails"))
     end)
 
     it("says it can run, in the default mode, as information", function()

@@ -67,8 +67,11 @@ These would make it a failure even if it works:
 - **Hooks are required.** Inline mode follows the turn through hook events
   (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `MessageDisplay`, `Stop`,
   `StopFailure`, `PermissionRequest`, `Elicitation`), which need Claude Code CLI
-  2.1.301+ and `hooks.enabled`. Without them, the inline key says why and does
-  nothing. Screen scraping is not an acceptable source for this.
+  2.1.301+ and `hooks.enabled`. Without them, a session request is refused with
+  the reason. The key itself asks that one request of a headless `claude -p`
+  instead, with the reason in a note on the lines, unless `inline.fallback =
+  false` keeps the refusal (bullet F under "After the first hand test").
+  Screen scraping is not an acceptable source for this.
 - **A claudecode.nvim that knows the unified layout.** `diff_opts.layout =
   "unified"` was renamed from `"inline"` in 288c9bf and shipped in v0.4.0; its
   diff lifecycle events (`ClaudeCodeDiffOpened/Closed`) came with 2390c6e
