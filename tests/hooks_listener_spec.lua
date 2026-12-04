@@ -246,6 +246,57 @@ describe("the hooks listener", function()
 
   -- Any local user can reach 127.0.0.1: a head that never ends must not grow
   -- the listener's memory or stall Claude's hooks behind it.
+  -- During an inline request's turn, the one reply with a body: an edit asks.
+  describe("with an ask marker", function()
+    local MARK = "Inline request from my editor"
+    local EDIT =
+      '{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/a"}}'
+    local ASK = {
+      hookSpecificOutput = {
+        hookEventName = "PreToolUse",
+        permissionDecision = "ask",
+        permissionDecisionReason = require("floating-claude.hooks.gate").REASON,
+      },
+    }
+
+    it("answers an inline turn's edit with ask, and nothing else", function()
+      start({ ask_marker = MARK })
+      assert.equals("", post.reply(l.port, "t", EDIT).body)
+      post.sync(l.port, "t", UPS:format("@a.lua#L1 " .. MARK .. ": fix it"))
+      local asked = post.reply(l.port, "t", EDIT)
+      assert.equals(200, asked.code)
+      assert.same(ASK, vim.json.decode(asked.body))
+      assert.equals("", post.reply(l.port, "t", PRE).body)
+      post.sync(l.port, "t", STOP)
+      assert.equals("", post.reply(l.port, "t", EDIT).body)
+    end)
+
+    it("still forwards the edit it answered, and logs the answer", function()
+      start({ ask_marker = MARK })
+      post.sync(l.port, "t", UPS:format(MARK .. ": fix it"))
+      post.sync(l.port, "t", EDIT)
+      assert.is_true(vim.wait(2000, function()
+        return #got == 2
+      end))
+      assert.equals("Edit", got[2].tool_name)
+      local log = fetch_log()
+      assert.equals("forwarded · answered: ask", log.entries[2].fate)
+      assert.equals("forwarded", log.entries[1].fate)
+    end)
+
+    it("leaves a prompt of your own alone", function()
+      start({ ask_marker = MARK })
+      post.sync(l.port, "t", UPS:format("refactor it"))
+      assert.equals("", post.reply(l.port, "t", EDIT).body)
+    end)
+
+    it("never asks without one", function()
+      start()
+      post.sync(l.port, "t", UPS:format(MARK .. ": fix it"))
+      assert.equals("", post.reply(l.port, "t", EDIT).body)
+    end)
+  end)
+
   it("hangs up on a request head that never ends", function()
     start()
     local head = "POST /hook HTTP/1.1\r\n"

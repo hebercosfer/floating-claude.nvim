@@ -141,6 +141,39 @@ describe("the hooks session", function()
       )
     end)
 
+    -- An inline request's edits ask, whatever mode the session is in (gate.lua).
+    describe("the ask marker", function()
+      local listener = require("floating-claude.hooks.listener")
+      local real, seen
+
+      before_each(function()
+        real, seen = listener.start, nil
+        listener.start = function(opts)
+          seen = opts
+          return real(opts)
+        end
+      end)
+
+      after_each(function()
+        listener.start = real
+      end)
+
+      it("is the inline frame, by default", function()
+        session.prepare({ "claude" }, "claude")
+        local frame = require("floating-claude.inline.request").FRAME
+        assert.equals(vim.trim(frame), seen.ask_marker)
+      end)
+
+      it("is left out with inline.review_edits = false or inline mode off", function()
+        for _, inline in ipairs({ { review_edits = false }, { enabled = false } }) do
+          config.setup({ inline = inline })
+          session.prepare({ "claude" }, "claude")
+          assert.is_nil(seen.ask_marker, vim.inspect(inline))
+          session.stop()
+        end
+      end)
+    end)
+
     -- Review Focus 1.
     it("gives a restarted Claude a fresh port, token and file", function()
       session.prepare({ "claude" }, "claude")

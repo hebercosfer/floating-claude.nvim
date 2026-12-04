@@ -1,10 +1,10 @@
 -- Just enough HTTP/1.1 for Claude Code's hooks: read a request's head, and
--- answer with an empty response.
+-- answer it.
 --
 -- Claude posts each event as a JSON body with a Content-Length (it uses axios),
--- and an empty 200 means "no decision" -- which is the only answer the plugin
--- ever gives. A reply with a body could approve a tool call or rewrite its
--- input, so there is deliberately no way to send one from here.
+-- and an empty 200 means "no decision" -- the answer to nearly everything. A
+-- reply with a body could approve a tool call or rewrite its input; the only
+-- body the plugin sends is gate.lua's "ask", which can do neither.
 --
 -- Runs inside the listener thread: plain Lua only.
 
@@ -46,11 +46,19 @@ end
 
 local STATUS = { [200] = "200 OK", [403] = "403 Forbidden" }
 
---- An empty response; the connection closes after it.
+--- A response, empty unless `body` (JSON) is given; the connection closes after it.
 ---@param status 200|403
+---@param body string|nil
 ---@return string
-function M.response(status)
-  return "HTTP/1.1 " .. STATUS[status] .. "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+function M.response(status, body)
+  if not body then
+    return "HTTP/1.1 " .. STATUS[status] .. "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+  end
+  return ("HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"):format(
+    STATUS[status],
+    #body,
+    body
+  )
 end
 
 return M
