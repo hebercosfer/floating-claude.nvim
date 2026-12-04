@@ -45,6 +45,19 @@ function M.sync(port, token, body, path)
   return M.parse(vim.system(argv(port, token, body, path), { text = true }):wait(30000).stdout)
 end
 
+--- Post and return the response's body as well.
+---@return { code: integer, time: number, body: string }
+function M.reply(port, token, body)
+  local args = argv(port, token, body)
+  -- `-o -`: the body to stdout, and the `-w` line on a line after it.
+  args[4], args[6] = "-", "\n%{http_code} %{time_total}"
+  local out = vim.system(args, { text = true }):wait(30000).stdout or ""
+  local text, status = out:match("^(.*)\n([^\n]*)$")
+  local result = M.parse(status)
+  result.body = text or ""
+  return result
+end
+
 --- Start a post after `delay_s` seconds and return the running job.
 ---@return vim.SystemObj
 function M.async(port, token, body, delay_s)
