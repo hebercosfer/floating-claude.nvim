@@ -13,10 +13,14 @@
 -- declined, a prompt Claude never took). request.lua decides what each means;
 -- this file feeds it and draws what it says, as the lines above the code.
 --
--- A file Claude writes during the request's turn is loaded into its buffer at
--- once (reload.lua), from the PostToolUse that says so: with edits allowed
--- without asking, no diff opens, and the buffer would keep the old text. A
--- buffer you changed since is left alone, and the lines say so.
+-- The turn's edits ask first even when the session lets Claude edit without
+-- asking: the listener answers their PreToolUse with "ask" (hooks/gate.lua,
+-- inline.review_edits), so their diff opens as it would in the default mode.
+--
+-- A file Claude writes during the request's turn anyway is loaded into its
+-- buffer at once (reload.lua), from the PostToolUse that says so: with no diff,
+-- the buffer would keep the old text. A buffer you changed since is left
+-- alone, and the lines say so.
 --
 -- Headless mode needs none of that. A request is a `claude -p` that is sent the
 -- code (headless/process.lua, headless/reply.lua) and whose reply is read as it

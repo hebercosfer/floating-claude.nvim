@@ -200,6 +200,11 @@ function M.inline(cmd, cli)
       }
     )
   end
+  if options.review_edits == false then
+    health.info(
+      "inline.review_edits = false: in Claude's auto or acceptEdits mode, a session request's edit is written without a diff"
+    )
+  end
 
   -- The keys --------------------------------------------------------------------
   for _, key in ipairs({

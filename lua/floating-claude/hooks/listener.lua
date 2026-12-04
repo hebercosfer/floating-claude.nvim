@@ -29,7 +29,7 @@ local LUA_DIR = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:
 ---@field log fun(cb: fun(log: floating_claude.Log), opts: { counts: boolean }|nil)
 ---@field stop fun()
 
----@param opts { token: string, keep: integer, on_record: fun(rec: floating_claude.Record), on_ring: fun(records: floating_claude.Record[], received: integer) }
+---@param opts { token: string, keep: integer, ask_marker: string|nil, on_record: fun(rec: floating_claude.Record), on_ring: fun(records: floating_claude.Record[], received: integer) }
 ---@return floating_claude.Listener|nil, string|nil
 function M.start(opts)
   local uv = vim.uv
@@ -41,6 +41,8 @@ function M.start(opts)
   local lua_path = LUA_DIR .. "/?.lua;" .. LUA_DIR .. "/?/init.lua"
   local opts_json = vim.json.encode({
     keep = opts.keep,
+    -- What an inline request's prompt carries; its turn's edits ask (gate.lua).
+    ask_marker = opts.ask_marker,
     -- Knobs for the specs; the thread has its own defaults.
     idle_ms = opts.idle_ms,
     max_connections = opts.max_connections,

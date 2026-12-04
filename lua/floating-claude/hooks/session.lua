@@ -179,9 +179,15 @@ function M.prepare(args, cmd_string)
   end
 
   local token = hex(vim.uv.random(16))
+  -- An inline request's turn is known by its prompt's frame; its edits ask.
+  local inline = config.options.inline
+  local ask_marker = inline.enabled
+    and inline.review_edits
+    and vim.trim(require("floating-claude.inline.request").FRAME)
   local l, err = listener.start({
     token = token,
     keep = config.options.hooks.keep,
+    ask_marker = ask_marker or nil,
     on_record = M.inject,
     on_ring = M.receive_ring,
   })
