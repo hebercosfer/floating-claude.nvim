@@ -96,6 +96,13 @@ describe("config", function()
       assert.equals("<leader>ai", config.setup({}).keymaps.inline)
     end)
 
+    it("puts the key that always asks headless on <leader>ah", function()
+      assert.equals("<leader>ah", config.setup({}).keymaps.inline_headless)
+      assert.is_false(
+        config.setup({ keymaps = { inline_headless = false } }).keymaps.inline_headless
+      )
+    end)
+
     it("merges over the defaults, key by key", function()
       config.setup({ inline = { lines = 5, headless = { apply = "stream" } } })
       assert.equals(5, config.options.inline.lines)

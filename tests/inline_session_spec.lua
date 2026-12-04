@@ -24,6 +24,11 @@ local STARTING = "waiting for Claude to start · :FloatingClaudeInline clear can
 local THINKING = "thinking… · :FloatingClaudeInline clear cancels"
 local NO_SESSION = "no Claude session · asked a separate claude -p"
 local NOT_HEARD = "Claude isn't heard through its hooks · asked a separate claude -p"
+local SESSION_TITLE = " Claude Code - Inline (Session) "
+local HEADLESS_TITLE = " Claude Code - Inline (Headless) "
+
+-- The input as it opens when nothing stands in for it.
+local open_input = input.open
 
 -- The extmark's row, and what the lines say.
 local function shown(buf)
@@ -774,6 +779,173 @@ describe("inline session mode", function()
         assert.equals(0, #pasted)
         assert.equals(0, started)
         assert.same({ "▸ add a retry", ASKING }, texts(buf))
+      end)
+    end)
+  end)
+
+  -- The title on the input names where a request typed now would go: the
+  -- mode it asked for, unless the fallback sends it to a `claude -p`.
+  describe("the title on the input", function()
+    local on_submit
+
+    local function floats()
+      return vim.tbl_filter(function(win)
+        return vim.api.nvim_win_get_config(win).relative ~= ""
+      end, vim.api.nvim_list_wins())
+    end
+
+    -- The title of the one input that is open.
+    local function title()
+      local wins = floats()
+      assert.equals(1, #wins, "the input is not open")
+      local chunks = vim.api.nvim_win_get_config(wins[1]).title
+      return chunks and chunks[1][1]
+    end
+
+    -- A change to the text, which is when the input looks again.
+    local function typing()
+      vim.api.nvim_exec_autocmds("TextChangedI", { buffer = vim.api.nvim_win_get_buf(floats()[1]) })
+    end
+
+    before_each(function()
+      -- Not the stub: the real input, which wears the title.
+      stub(input, "open", function(opts)
+        opened = opened + 1
+        on_submit = opts.on_submit
+        return open_input(opts)
+      end)
+      on_submit = nil
+    end)
+
+    after_each(function()
+      vim.cmd("stopinsert")
+      for _, win in ipairs(floats()) do
+        pcall(vim.api.nvim_win_close, win, true)
+      end
+    end)
+
+    it("says Session, by default, with a session to take the request", function()
+      key(nil)
+      assert.equals(1, opened)
+      assert.equals(SESSION_TITLE, title())
+    end)
+
+    it("says Headless with inline.mode = headless", function()
+      config.setup({ inline = { mode = "headless" } })
+      key(nil)
+      assert.equals(HEADLESS_TITLE, title())
+    end)
+
+    it("says Session for a request asked for the session, whatever inline.mode says", function()
+      config.setup({ inline = { mode = "headless" } })
+      ask(nil, 2, 4, "session")
+      assert.equals(SESSION_TITLE, title())
+    end)
+
+    it("says Headless for a request asked for headless, whatever inline.mode says", function()
+      ask(nil, 2, 4, "headless")
+      assert.equals(HEADLESS_TITLE, title())
+    end)
+
+    it("says Headless when Claude is not running and the fallback is on", function()
+      state.buf = -1
+      key(nil)
+      assert.equals(HEADLESS_TITLE, title())
+    end)
+
+    it(
+      "says Headless when Claude is not heard through its hooks, and the fallback is on",
+      function()
+        config.setup({ hooks = false })
+        session.prepare({ "claude" }, "claude")
+        key(nil)
+        assert.equals(HEADLESS_TITLE, title())
+      end
+    )
+
+    it("says Headless for a fallback written as true, too", function()
+      config.setup({ inline = { fallback = true } })
+      state.buf = -1
+      key(nil)
+      assert.equals(HEADLESS_TITLE, title())
+    end)
+
+    it("is in the style of the float's: spaces either side, centred", function()
+      key(nil)
+      local cfg = vim.api.nvim_win_get_config(floats()[1])
+      assert.equals(config.options.float.title_pos, cfg.title_pos)
+      assert.is_true(cfg.title[1][1]:find("^ .* $") ~= nil)
+      assert.is_true(config.options.float.title:find("^ .* $") ~= nil)
+    end)
+
+    describe("while the input is open", function()
+      it("follows Claude going away, and coming back", function()
+        key(nil)
+        assert.equals(SESSION_TITLE, title())
+        state.buf = -1
+        typing()
+        assert.equals(HEADLESS_TITLE, title())
+        state.buf = claude
+        typing()
+        assert.equals(SESSION_TITLE, title())
+      end)
+
+      it("follows Claude no longer being heard through its hooks", function()
+        key(nil)
+        config.setup({ hooks = false })
+        session.prepare({ "claude" }, "claude")
+        typing()
+        assert.equals(HEADLESS_TITLE, title())
+      end)
+
+      it("follows Claude starting, when there was none", function()
+        state.buf = -1
+        key(nil)
+        assert.equals(HEADLESS_TITLE, title())
+        state.buf = claude
+        typing()
+        assert.equals(SESSION_TITLE, title())
+      end)
+
+      it("follows what you type, with the route changing in between", function()
+        key(nil)
+        vim.api.nvim_feedkeys(vim.keycode(":<CR>add a retry"), "x", false)
+        state.buf = -1
+        typing()
+        assert.equals(HEADLESS_TITLE, title())
+        assert.same({ "add a retry" }, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+      end)
+
+      it("keeps the mode asked for when it is the session, by name, that has gone", function()
+        ask(nil, 2, 4, "session")
+        state.buf = -1
+        typing()
+        -- It is refused at the submit, saying why: the title is not a promise it
+        -- would go anywhere else.
+        assert.equals(SESSION_TITLE, title())
+        on_submit("add a retry")
+        assert.same(
+          { { "Claude isn't running · start it with :ClaudeCode", vim.log.levels.WARN } },
+          notes
+        )
+        assert.equals(0, started)
+      end)
+
+      it("keeps what was asked for with the fallback off, too", function()
+        config.setup({ inline = { fallback = false } })
+        key(nil)
+        state.buf = -1
+        typing()
+        assert.equals(SESSION_TITLE, title())
+      end)
+
+      it("goes with the route at the submit: the title was not a promise either", function()
+        key(nil)
+        assert.equals(SESSION_TITLE, title())
+        state.buf = -1
+        on_submit("add a retry")
+        assert.equals(1, started)
+        assert.equals(0, #pasted)
       end)
     end)
   end)

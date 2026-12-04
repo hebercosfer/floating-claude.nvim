@@ -201,28 +201,47 @@ function M.inline(cmd, cli)
     )
   end
 
-  -- The key ----------------------------------------------------------------------
-  local lhs = config.options.keymaps.inline
-  if not lhs then
-    health.info(
-      "not mapped (keymaps.inline = false); :FloatingClaudeInline asks about the cursor line or a range"
-    )
-    return
-  end
-  local mapped = require("floating-claude.keymaps").mapped("inline")
-  local missing = {}
-  for _, mode in ipairs({ { "n", "normal" }, { "x", "visual" } }) do
-    if mapped[mode[1]] ~= lhs then
-      table.insert(missing, mode[2])
+  -- The keys --------------------------------------------------------------------
+  for _, key in ipairs({
+    {
+      name = "inline",
+      does = "asks Claude about the code",
+      command = ":FloatingClaudeInline",
+    },
+    {
+      name = "inline_headless",
+      does = "asks a separate `claude -p` about the code",
+      command = ":FloatingClaudeInline headless",
+    },
+  }) do
+    local lhs = config.options.keymaps[key.name]
+    if not lhs then
+      health.info(
+        ("not mapped (keymaps.%s = false); %s asks about the cursor line or a range"):format(
+          key.name,
+          key.command
+        )
+      )
+    else
+      local mapped = require("floating-claude.keymaps").mapped(key.name)
+      local missing = {}
+      for _, mode in ipairs({ { "n", "normal" }, { "x", "visual" } }) do
+        if mapped[mode[1]] ~= lhs then
+          table.insert(missing, mode[2])
+        end
+      end
+      if #missing == 0 then
+        health.ok(("%s %s, in normal and visual mode"):format(lhs, key.does))
+      else
+        health.warn(("%s is not mapped in %s mode"):format(lhs, table.concat(missing, " and ")), {
+          "A mapping of your own on the key is left alone: remap one of them, or pick a free key with keymaps."
+            .. key.name,
+          ("Or call require('floating-claude').setup(), which maps it; %s asks without a key"):format(
+            key.command
+          ),
+        })
+      end
     end
-  end
-  if #missing == 0 then
-    health.ok(("%s asks Claude about the code, in normal and visual mode"):format(lhs))
-  else
-    health.warn(("%s is not mapped in %s mode"):format(lhs, table.concat(missing, " and ")), {
-      "A mapping of your own on the key is left alone: remap one of them, or pick a free key with keymaps.inline",
-      "Or call require('floating-claude').setup(), which maps it; :FloatingClaudeInline asks without a key",
-    })
   end
 end
 
