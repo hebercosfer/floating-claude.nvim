@@ -114,6 +114,47 @@ describe("upstream claudecode.nvim", function()
   end)
 end)
 
+-- Inline mode counts what claudecode.nvim puts into Claude's box as typed, by
+-- wrapping two of its functions (inline/send.lua): renamed, they would go
+-- unwrapped without a word, and an @-mention would be taken for Claude's
+-- suggestion and pasted into.
+describe("claudecode.nvim's sends", function()
+  local send = require("floating-claude.inline.send")
+  local buf
+
+  before_each(function()
+    buf = vim.api.nvim_create_buf(false, true)
+  end)
+
+  after_each(function()
+    send.unwatch_typing()
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  it("are still send_at_mention and terminal.send_to_terminal", function()
+    assert.equals("function", type(require("claudecode").send_at_mention))
+    assert.equals("function", type(require("claudecode.terminal").send_to_terminal))
+  end)
+
+  it("count as typed once inline mode watches Claude's terminal", function()
+    local main, terminal = require("claudecode"), require("claudecode.terminal")
+    local mention, text = main.send_at_mention, terminal.send_to_terminal
+    send.watch_typing(buf)
+    assert.is_not.equals(mention, main.send_at_mention)
+    assert.is_not.equals(text, terminal.send_to_terminal)
+    -- No Claude and no server here: both refuse, and still count.
+    local ok = pcall(main.send_at_mention, vim.fn.tempname(), 0, 0, "spec")
+    assert.is_true(ok)
+    assert.is_true(send.typed())
+    send.reset_typed()
+    assert.is_false(terminal.send_to_terminal("half a thought", { submit = false }))
+    assert.is_true(send.typed())
+    send.unwatch_typing()
+    assert.equals(mention, main.send_at_mention)
+    assert.equals(text, terminal.send_to_terminal)
+  end)
+end)
+
 -- parser.lua asks two questions about a diff -- does a proposed buffer exist,
 -- and is one on screen -- and the split is only worth its weight because of how
 -- upstream ends a denied diff. So drive a real one and watch what it leaves.

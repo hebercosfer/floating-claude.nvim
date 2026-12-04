@@ -4,7 +4,8 @@
 -- hook within a millisecond or two however busy Neovim's main loop is --
 -- Claude awaits each hook, and a listener on the main loop stalled a 1.6s turn
 -- to 11.7s in the spike. It answers first and thinks second: the reply goes
--- out before the body is even decoded.
+-- out before the body is even decoded -- except during an inline request's
+-- turn, when the gate (gate.lua) must see a PreToolUse before answering it.
 --
 -- What it keeps, all in memory and all bounded:
 --   * a ring of the records since the last prompt you typed, replayed to the
@@ -22,6 +23,7 @@
 -- No vim.api, vim.fn or vim.schedule here; they do not exist in a thread.
 
 local frame = require("floating-claude.hooks.frame")
+local gate = require("floating-claude.hooks.gate")
 local http = require("floating-claude.hooks.http")
 local record = require("floating-claude.hooks.record")
 
@@ -34,7 +36,7 @@ local DECODE = { luanil = { object = true } }
 ---@param write_fd integer The pipe end frames to the main loop go to.
 ---@param read_fd integer The pipe end control frames come from.
 ---@param token string The session's token; anything without it gets a 403.
----@param opts_json string { keep: integer, idle_ms: integer|nil, max_connections: integer|nil }
+---@param opts_json string { keep: integer, ask_marker: string|nil, idle_ms: integer|nil, max_connections: integer|nil }
 function M.run(write_fd, read_fd, token, opts_json)
   local uv = vim.uv
   local opts = vim.json.decode(opts_json, DECODE)
@@ -47,6 +49,7 @@ function M.run(write_fd, read_fd, token, opts_json)
   local connections = 0
   local mode = "float"
   local ring, log, received, rejected = {}, {}, 0, 0
+  local g = gate.new(opts.ask_marker)
 
   local out = uv.new_pipe()
   out:open(write_fd)
@@ -69,20 +72,28 @@ function M.run(write_fd, read_fd, token, opts_json)
     end
   end
 
+  -- A body as a table, or nil when it is not one.
+  local function decode(body)
+    local ok, event = pcall(vim.json.decode, body, DECODE)
+    return ok and type(event) == "table" and event or nil
+  end
+
   -- One request's body, decoded, kept and maybe forwarded. The reply has
-  -- already gone out by the time this runs.
-  local function take(body, size)
+  -- already gone out by the time this runs: `event` is the body already
+  -- decoded for it, and `answered` the decision it carried, if any.
+  local function take(body, size, event, answered)
     received = received + 1
     local at = record.now_ms()
     if not body then
       note({ at = at, fate = "dropped: too large", size = size })
       return
     end
-    local ok, event = pcall(vim.json.decode, body, DECODE)
-    if not ok or type(event) ~= "table" then
+    event = event or decode(body)
+    if not event then
       note({ at = at, fate = "dropped: unreadable", size = size })
       return
     end
+    gate.observe(g, event)
     local rec, fate = record.compact(event, at), nil
     if not rec then
       fate = event.agent_id ~= nil and "dropped: subagent" or "dropped: unsubscribed"
@@ -93,6 +104,9 @@ function M.run(write_fd, read_fd, token, opts_json)
       record.push(ring, rec)
       send("record", vim.json.encode(rec))
       fate = "forwarded"
+    end
+    if answered then
+      fate = fate .. " · answered: ask"
     end
     note({
       at = at,
@@ -136,10 +150,10 @@ function M.run(write_fd, read_fd, token, opts_json)
     end
     still_talking()
 
-    local function reply(status)
+    local function reply(status, body)
       client:read_stop()
       timer:stop()
-      client:write(http.response(status), hang_up)
+      client:write(http.response(status, body), hang_up)
     end
 
     -- Chunks are kept in a table and joined once: concatenating on every read
@@ -188,8 +202,16 @@ function M.run(write_fd, read_fd, token, opts_json)
       if (oversized and discarded or have) < head.length then
         return
       end
-      reply(200)
-      take(not oversized and table.concat(parts):sub(1, head.length) or nil, head.length)
+      local body = not oversized and table.concat(parts):sub(1, head.length) or nil
+      if g.armed and body then
+        local event = decode(body)
+        local answer = event and gate.answer(g, event)
+        reply(200, answer)
+        take(body, head.length, event, answer ~= nil)
+      else
+        reply(200)
+        take(body, head.length)
+      end
     end)
   end))
 

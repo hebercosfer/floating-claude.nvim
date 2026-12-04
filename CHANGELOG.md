@@ -11,6 +11,142 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 
 ## [Unreleased]
 
+### Added
+
+- Inline mode: ask Claude about the code in front of you, from where it is.
+  Select lines, or stand on one, and press `<leader>ai` (`keymaps.inline`, normal
+  and visual mode): an input opens under the code, and what you type is sent
+  into the Claude the float is already running, so it joins that conversation
+  with its context, tools and permissions. What follows shows as a few virtual
+  lines above the code — what you asked, the tool Claude runs, the latest of
+  what it says, and the question when it asks you one — and `<CR>` on them
+  opens the float on Claude's prompt. `:FloatingClaudeInline` does the same on
+  a range, and `:FloatingClaudeInline clear` takes the lines down. A modified
+  buffer is written first, since Claude reads the file on disk.
+- When Claude edits the file, claudecode.nvim's diff opens unified in the window
+  you asked from, cursor on the change, and gives your file back once it is
+  answered. Needs a claudecode.nvim that passes the new `compat.unified_diff()`
+  check; without one, or with `inline.diff_in_window = false`, the edit opens in
+  its own layout in a new tab, as other diffs do. A diff for another file during
+  the turn also opens unified, where claudecode.nvim puts it, but is never moved
+  into your window.
+- `inline.when_busy` chooses what a request does while Claude is busy: `"wait"`
+  (the default) holds it until Claude's turn ends, `"send"` sends it at once and
+  lets Claude Code queue it. Either way inline mode never touches what you
+  typed: with a draft in Claude's input, or Claude asking you something, the
+  request is dropped and the lines say why. Also under `inline`: `enabled`,
+  `lines`, `max_input_height`, `diff_layout` and `diff_in_window`.
+- An "inline mode" section in `:checkhealth floating-claude` says whether
+  Claude's hooks are active, whether claudecode.nvim can show an edit unified in
+  your window, and which key is mapped, with what you lose in each case.
+- The lines above the code are coloured by who said what, each a `default` link:
+  `FloatingClaudeInlinePrompt` (`DiagnosticVirtualTextHint`) for what you asked,
+  `FloatingClaudeInline` (`DiagnosticVirtualTextInfo`, not `Comment`, so
+  Claude's words do not read as comments; `inline.highlight` names another group
+  for them) for Claude's words, `FloatingClaudeInlineNote` (`Comment`) for the
+  plugin's own notes, and `FloatingClaudeInlineAsk` (`Question`) for the one
+  where Claude asks you something.
+- When Claude edits a file without asking first (Claude Code's `auto` or
+  `acceptEdits` permission mode), no diff opens and Claude writes the file on
+  disk: during an inline request's turn, the `PostToolUse` of an `Edit`,
+  `MultiEdit`, `Write` or `NotebookEdit` reloads the file's buffer at once,
+  without a prompt, keeps the cursor and the lines on the code they were on, and
+  flashes the lines that changed for a moment (`FloatingClaudeInlineChanged`,
+  linked to `DiffChange`). A buffer you changed since it was saved is left
+  alone, and the lines say `the file changed on disk · :e! loads Claude's edit,
+  dropping your unsaved changes`. A diff handed to your window is reloaded the same way once it closes.
+- The lines above the code go on their own once nothing is left for them to
+  show (the request is over, and no review or diff of it waits for you): after
+  `inline.linger_ms` (10000; `false` keeps them until cleared), or at once at
+  your first change to the buffer. The plugin's own writes, an accepted review,
+  a streamed edit or a reloaded diff, do not count as a change.
+- A session request is typed into Claude as the `@file#L…` mention, one sentence
+  saying it is an inline request about those lines (edit them if it asks for a
+  change, otherwise answer briefly), and the instruction as written. Inside a
+  conversation already about something else, a bare instruction was taken as
+  more of that conversation.
+- Headless inline mode: `inline.mode = "headless"` runs the request in a
+  `claude -p` of its own instead of the Claude the float is running, and
+  `:FloatingClaudeInline headless` or `session` runs one request the other way.
+  It needs neither the float's Claude, nor hooks, nor claudecode.nvim. Each
+  request is a fresh process with no tools and none of your settings, hooks,
+  slash commands or MCP servers, so it only sees what it is sent: the file name,
+  your lines, `inline.headless.context_lines` lines either side of them (40) and
+  the diagnostics in them. Claude answers or edits: an answer shows its latest
+  paragraph under the code, and `<CR>` opens the whole of it in a float.
+- An edit lands as `inline.headless.apply` says. `"review"`, the default, leaves
+  your file alone while Claude writes: the old lines are struck through, the new
+  ones stream in below them as virtual lines, and `<leader>aa` accepts them as
+  one undo block while `<leader>ad` rejects them (in that buffer only, for as long
+  as the review waits). `"stream"` writes the lines into the buffer as they arrive,
+  in one undo block, with the buffer locked in between; it stops if something else
+  changes the buffer. `inline.headless.cmd` and `model` choose what runs.
+  `:FloatingClaudeInline clear` cancels a request in flight, and Neovim quitting
+  stops it.
+- `:checkhealth floating-claude` checks that `inline.headless.cmd` can run. With
+  `inline.mode = "headless"` that is the check that warns; what session mode needs
+  (the hooks, the unified diff) is information.
+- `inline.fallback` (default `"headless"`; `true` is accepted as the same): a
+  request that would go to the session, by `inline.mode`, is asked of a
+  `claude -p` of its own when Claude is not running or is not heard through its
+  hooks, instead of being refused. The
+  lines say why, in a last line the `inline.lines` cap cuts first (`no Claude
+  session · asked a separate claude -p`, or `Claude isn't heard through its
+  hooks · asked a separate claude -p`). It is decided for each request, when the
+  input opens and again at the submit. `false` keeps the refusal, and
+  `:FloatingClaudeInline session` always refuses, for it asks for the session by
+  name; so do a request already running, a buffer that is not a file, a draft in
+  Claude's input and a question Claude is asking. Any other value is read as
+  `false`, and `:checkhealth` warns of it. `:checkhealth` says which of the two
+  the key does without hooks, and warns when the fallback is on but
+  `inline.headless.cmd` cannot run, for then the request still goes to a
+  `claude -p` and fails on the lines.
+- `ClaudeCodeInlineDiffAdd` and `ClaudeCodeInlineDiffDelete`, the groups the
+  review paints with, are defined as defaults (claudecode.nvim's own colours), so
+  they exist when claudecode.nvim has not defined them.
+- The inline input has a title, `Claude Code - Inline (Session)` or `(Headless)`,
+  placed on its border like the float's (`float.title_pos`): the mode a request typed into it would
+  go in, which is the headless one when `inline.fallback` sends it there for want
+  of a session. It is asked again at every change to the text, so it follows
+  Claude starting or stopping while the input is open.
+- The input starts with a `❯`, as Claude Code's own input box does. It is virtual
+  text (a blank of its width starts each line after it, and a wrapped row), so it
+  is never part of what is sent and the text lines up under itself;
+  `FloatingClaudeInputPrompt`, linked to `Comment`, draws it.
+- `keymaps.inline_headless` (default `<leader>ah`, normal and visual mode) asks
+  the same about the cursor line or the selection, always of a `claude -p` of its
+  own, as `:FloatingClaudeInline headless` does, whatever `inline.mode` is. Same
+  rules as `keymaps.inline`: a mapping of your own is left alone, `false` maps
+  nothing, and it is not mapped while `inline.enabled` is false. `:checkhealth`
+  reports it beside the other.
+
+### Changed
+
+- While an inline request is in flight, `auto.restore_on_input` does not bring
+  the big float back from the corner, since it would cover the code Claude is
+  working on. The corner works as before. A diff in your window leaves the float
+  alone, nothing being in its way; any other diff — another file's, or the
+  request's own when it opens in a tab — minimizes and restores it as every diff
+  does.
+- With inline mode on, the plugin notes that you typed or pasted into Claude's
+  terminal (never what), and reads Claude's input box off the screen before a
+  request goes, so that it never sends over a draft of yours. It remembers what
+  the box held before you typed (Claude's suggestion, or nothing), so a stray
+  key that left it as it was, an arrow or `Ctrl-C` after a turn, no longer
+  counts as a draft and blocks every request until the next prompt. A prompt
+  brought back, a mention, text typed, or the suggestion taken with `Tab` or
+  the right arrow still does. The middle mouse button, which pastes, counts as
+  typing, and so does a put run by `<C-\><C-o>`.
+
+### Compatibility
+
+- Inline mode in session mode needs Claude's hooks, so a Claude Code new enough
+  to be heard through them, and for the diff in your window a claudecode.nvim
+  that passes `compat.unified_diff()`. Headless mode needs only a `claude` it can
+  run. The pinned pair has not moved.
+- float-claude.nvim maps the same default `<leader>ai`. If you install both,
+  remap one of them.
+
 ## [0.5.0] - 2026-11-05
 
 Claude is heard through its own events instead of read off its screen. The

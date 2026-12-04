@@ -43,6 +43,24 @@ describe("records", function()
     )
   end)
 
+  -- Inline mode reloads the buffer Claude wrote, by the path in the input.
+  it("keep a write's path, however long what it wrote", function()
+    local r = record.compact({
+      hook_event_name = "PostToolUse",
+      tool_name = "Write",
+      tool_input = { file_path = "/src/net.lua", content = string.rep("x", record.TEXT_CAP * 3) },
+      tool_response = { filePath = "/src/net.lua" },
+    }, 3)
+    assert.equals("/src/net.lua", r.tool_input.file_path)
+    assert.is_true(#r.tool_input.content < record.TEXT_CAP + 40)
+    local nb = record.compact({
+      hook_event_name = "PostToolUse",
+      tool_name = "NotebookEdit",
+      tool_input = { notebook_path = "/src/a.ipynb", new_source = "x" },
+    }, 3)
+    assert.equals("/src/a.ipynb", nb.tool_input.notebook_path)
+  end)
+
   -- End-of-task summaries routinely run past the cap; the corner wants the
   -- last paragraph, not the first 2000 bytes and a cut marker.
   it("keep the newest paragraph of a long reply", function()

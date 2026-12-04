@@ -223,6 +223,50 @@ end
 
 --- Job ------------------------------------------------------------------------
 
+-- Inline mode must not paste over a draft of yours, and the screen cannot tell
+-- one from the prompt Claude Code suggests: so what is typed into Claude's
+-- terminal is watched while it runs (inline/send.lua), and forgotten when
+-- Claude takes a prompt. A prompt Claude Code submitted itself is not one you
+-- typed, and leaves a draft where it is: a deviation from "every prompt", for
+-- a draft read as Claude's suggestion is the one thing a paste cannot undo.
+-- The box is read at each Stop too, to remember what it holds with nothing
+-- typed (send.note_stop): a key that leaves it so is no draft.
+local function watch_typing()
+  if not config.options.inline.enabled then
+    return
+  end
+  local send = require("floating-claude.inline.send")
+  -- The minimize key is ours, and minimizing types nothing into Claude.
+  send.watch_typing(state.buf, { own_keys = { config.options.keymaps.minimize or nil } })
+  session.on_record("typing", function(rec)
+    if rec.event == "UserPromptSubmit" and not rec.synthetic then
+      send.reset_typed()
+    elseif rec.event == "Stop" then
+      send.note_stop(require("floating-claude.parser").input_draft())
+    end
+  end)
+end
+
+-- Claude's job is gone: stop watching what is typed into it, and end an inline
+-- request that was waiting on it (the module is loaded only if one could have
+-- been made). Whatever becomes of the request, what comes after this -- the
+-- session stopping, its port and settings file going -- must still happen: an
+-- error here is said, not thrown.
+local function unwatch_typing()
+  session.on_record("typing", nil)
+  require("floating-claude.inline.send").unwatch_typing()
+  local inline = package.loaded["floating-claude.inline"]
+  if inline then
+    local ok, err = pcall(inline.claude_exited)
+    if not ok then
+      vim.notify(
+        "floating-claude: ending the inline request failed: " .. tostring(err),
+        vim.log.levels.ERROR
+      )
+    end
+  end
+end
+
 function M.spawn(cmd_string, env_table, effective_config, focus)
   -- First spawn is the first moment we know which CLI binary claudecode.nvim
   -- launches, and the last moment before the scraping starts mattering.
@@ -244,16 +288,22 @@ function M.spawn(cmd_string, env_table, effective_config, focus)
   -- jobstart({ term = true }) rather than termopen(): the latter is deprecated
   -- as of Neovim 0.11, which is this release's floor. Both attach the terminal
   -- to the current buffer, which open_window() has just entered.
+  local cwd = effective_config and effective_config.cwd or nil
+  -- Where Claude runs, for inline mode's @-mentions: the directory given, or
+  -- the one jobstart() starts it in, which is Neovim's here and now.
+  local dir = vim.fn.fnamemodify(cwd or vim.fn.getcwd(), ":p")
+  state.cwd = #dir > 1 and dir:gsub("/+$", "") or dir
   state.jobid = vim.fn.jobstart(cmd_arg, {
     term = true,
     env = env_table,
-    cwd = effective_config and effective_config.cwd or nil,
+    cwd = cwd,
     on_exit = function(job_id)
       vim.schedule(function()
         if job_id ~= state.jobid then
           return
         end
         watcher.stop()
+        unwatch_typing()
         -- Only now: Claude acts on what its hooks reply, so the port stays
         -- ours for as long as Claude runs.
         session.stop()
@@ -267,6 +317,7 @@ function M.spawn(cmd_string, env_table, effective_config, focus)
         state.buf = -1
         state.win = -1
         state.jobid = -1
+        state.cwd = nil
       end)
     end,
   })
@@ -277,11 +328,12 @@ function M.spawn(cmd_string, env_table, effective_config, focus)
     if state.win_valid() then
       vim.api.nvim_win_close(state.win, true)
     end
-    state.buf, state.win, state.jobid = -1, -1, -1
+    state.buf, state.win, state.jobid, state.cwd = -1, -1, -1, nil
     return false
   end
 
   vim.bo[state.buf].bufhidden = "hide"
+  watch_typing()
 
   -- Minimize straight from the terminal without leaving insert mode.
   local minimize_key = config.options.keymaps.minimize
@@ -327,6 +379,7 @@ end
 
 function M.close()
   watcher.stop()
+  unwatch_typing()
   -- Our own move: unguarded, the float's WinLeave would schedule a minimize
   -- that lands on whatever float is up by then -- the next Claude's.
   quietly(function()
@@ -342,7 +395,7 @@ function M.close()
     vim.fn.jobwait({ state.jobid }, 2000)
   end
   session.stop()
-  state.buf, state.win, state.jobid = -1, -1, -1
+  state.buf, state.win, state.jobid, state.cwd = -1, -1, -1, nil
 end
 
 return M

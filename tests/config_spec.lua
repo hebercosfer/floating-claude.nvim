@@ -40,6 +40,78 @@ describe("config", function()
     assert.is_false(config.options.version_check)
   end)
 
+  describe("inline mode", function()
+    it("defaults to the session, waiting for Claude, and the three virtual lines", function()
+      local inline = config.setup({}).inline
+      assert.is_true(inline.enabled)
+      assert.equals("session", inline.mode)
+      assert.equals("wait", inline.when_busy)
+      assert.equals(3, inline.lines)
+      assert.equals(6, inline.max_input_height)
+      assert.equals("unified", inline.diff_layout)
+      assert.is_true(inline.diff_in_window)
+    end)
+
+    it("asks a claude -p when there is no session to ask, and lets that be turned off", function()
+      assert.equals("headless", config.setup({}).inline.fallback)
+      assert.is_false(config.setup({ inline = { fallback = false } }).inline.fallback)
+    end)
+
+    it('reads inline.fallback as on for "headless" and true, off for false', function()
+      for value, on in pairs({ ["headless"] = true, [true] = true, [false] = false }) do
+        config.setup({ inline = { fallback = value } })
+        local got, recognised = config.inline_fallback()
+        assert.equals(on, got, vim.inspect(value))
+        assert.is_true(recognised, vim.inspect(value))
+      end
+      config.setup({})
+      assert.is_true(config.inline_fallback())
+    end)
+
+    it("reads any other inline.fallback as off, and says it did not know it", function()
+      for _, value in ipairs({ "heedless", "session", "", 1, {} }) do
+        config.setup({ inline = { fallback = value } })
+        local got, recognised = config.inline_fallback()
+        assert.is_false(got, vim.inspect(value))
+        assert.is_false(recognised, vim.inspect(value))
+      end
+    end)
+
+    it("defaults the headless process to claude, reviewing what it proposes", function()
+      local headless = config.setup({}).inline.headless
+      assert.same({ "claude" }, headless.cmd)
+      assert.is_false(headless.model)
+      assert.equals("review", headless.apply)
+      assert.equals(40, headless.context_lines)
+    end)
+
+    it("lets the lines go 10 s after the request, drawn in a group of their own", function()
+      local inline = config.setup({}).inline
+      assert.equals(10000, inline.linger_ms)
+      assert.equals("FloatingClaudeInline", inline.highlight)
+      assert.is_false(config.setup({ inline = { linger_ms = false } }).inline.linger_ms)
+    end)
+
+    it("puts the key on <leader>ai", function()
+      assert.equals("<leader>ai", config.setup({}).keymaps.inline)
+    end)
+
+    it("puts the key that always asks headless on <leader>ah", function()
+      assert.equals("<leader>ah", config.setup({}).keymaps.inline_headless)
+      assert.is_false(
+        config.setup({ keymaps = { inline_headless = false } }).keymaps.inline_headless
+      )
+    end)
+
+    it("merges over the defaults, key by key", function()
+      config.setup({ inline = { lines = 5, headless = { apply = "stream" } } })
+      assert.equals(5, config.options.inline.lines)
+      assert.equals("stream", config.options.inline.headless.apply)
+      assert.equals(40, config.options.inline.headless.context_lines)
+      assert.equals("wait", config.options.inline.when_busy)
+    end)
+  end)
+
   describe("reading Claude through hooks", function()
     it("defaults hooks on, keeping 50 events", function()
       config.setup({})

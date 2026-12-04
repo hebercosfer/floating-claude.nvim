@@ -141,6 +141,39 @@ describe("the hooks session", function()
       )
     end)
 
+    -- An inline request's edits ask, whatever mode the session is in (gate.lua).
+    describe("the ask marker", function()
+      local listener = require("floating-claude.hooks.listener")
+      local real, seen
+
+      before_each(function()
+        real, seen = listener.start, nil
+        listener.start = function(opts)
+          seen = opts
+          return real(opts)
+        end
+      end)
+
+      after_each(function()
+        listener.start = real
+      end)
+
+      it("is the inline frame, by default", function()
+        session.prepare({ "claude" }, "claude")
+        local frame = require("floating-claude.inline.request").FRAME
+        assert.equals(vim.trim(frame), seen.ask_marker)
+      end)
+
+      it("is left out with inline.review_edits = false or inline mode off", function()
+        for _, inline in ipairs({ { review_edits = false }, { enabled = false } }) do
+          config.setup({ inline = inline })
+          session.prepare({ "claude" }, "claude")
+          assert.is_nil(seen.ask_marker, vim.inspect(inline))
+          session.stop()
+        end
+      end)
+    end)
+
     -- Review Focus 1.
     it("gives a restarted Claude a fresh port, token and file", function()
       session.prepare({ "claude" }, "claude")
@@ -301,6 +334,156 @@ describe("the hooks session", function()
     local args = session.prepare({ "claude" }, "claude")
     vim.api.nvim_exec_autocmds("VimLeavePre", {})
     assert.is_nil(vim.uv.fs_stat(args[3]))
+  end)
+
+  describe("listening to records", function()
+    local heard
+
+    before_each(function()
+      session.start_scripted()
+      handlers()
+      heard = {}
+      session.on_record("spec", function(rec)
+        table.insert(heard, { rec.event, session.state().phase })
+      end)
+    end)
+
+    after_each(function()
+      session.on_record("spec", nil)
+    end)
+
+    it("hears a live record, after the reducer has taken it in", function()
+      session.inject({ event = "UserPromptSubmit", at = 1, prompt = "go", synthetic = false })
+      session.inject({ event = "Stop", at = 2, message = "Done." })
+      assert.same({ { "UserPromptSubmit", "working" }, { "Stop", "idle" } }, heard)
+    end)
+
+    it("does not hear a replay", function()
+      terminal(IDLE)
+      session.receive_ring({ { event = "Stop", at = 1, message = "Done." } }, 1)
+      assert.same({}, heard)
+    end)
+
+    it("keeps one listener to a name, and stops on nil", function()
+      local other = 0
+      session.on_record("spec", function()
+        other = other + 1
+      end)
+      session.inject({ event = "Stop", at = 1, message = "Done." })
+      assert.same({}, heard)
+      assert.equals(1, other)
+      session.on_record("spec", nil)
+      session.inject({ event = "Stop", at = 2, message = "Done." })
+      assert.equals(1, other)
+    end)
+
+    it("hears them all, and may stop listening from inside", function()
+      local seen = 0
+      session.on_record("a", function()
+        seen = seen + 1
+        session.on_record("a", nil)
+      end)
+      session.on_record("b", function()
+        seen = seen + 1
+      end)
+      session.inject({ event = "Stop", at = 1, message = "Done." })
+      session.inject({ event = "Stop", at = 2, message = "Done." })
+      assert.equals(3, seen)
+      session.on_record("b", nil)
+    end)
+
+    it("hears them all though one of them fails, and says which failed", function()
+      local notify, notes = vim.notify, {}
+      vim.notify = function(msg, level)
+        table.insert(notes, { msg, level })
+      end
+      session.on_record("broken", function()
+        error("boom")
+      end)
+      local ok = pcall(session.inject, { event = "Stop", at = 1, message = "Done." })
+      session.on_record("broken", nil)
+      assert.is_true(ok)
+      assert.same({ { "Stop", "idle" } }, heard)
+      assert.is_true(vim.wait(500, function()
+        return #notes > 0
+      end))
+      vim.notify = notify
+      assert.equals(1, #notes)
+      assert.is_truthy(notes[1][1]:find("broken", 1, true))
+      assert.is_truthy(notes[1][1]:find("boom", 1, true))
+      assert.equals(vim.log.levels.ERROR, notes[1][2])
+    end)
+
+    it("is still listening in the next session", function()
+      session.stop()
+      session.start_scripted()
+      session.inject({ event = "Stop", at = 1, message = "Done." })
+      assert.equals(1, #heard)
+    end)
+
+    it("hears nothing from a session that is not heard through hooks", function()
+      session.stop()
+      session.inject({ event = "Stop", at = 1, message = "Done." })
+      assert.same({}, heard)
+    end)
+  end)
+
+  describe("an inline request", function()
+    before_each(function()
+      config.setup({ auto = { restore_idle_ms = 50 } })
+      session.start_scripted()
+      handlers()
+      go("corner")
+    end)
+
+    it("starts out not being one", function()
+      assert.is_false(session.inline_active())
+    end)
+
+    it("keeps the float from coming back on a request, or a finished turn", function()
+      session.set_inline(true)
+      assert.is_true(session.inline_active())
+      session.inject({
+        event = "PermissionRequest",
+        at = 1,
+        tool_name = "Bash",
+        tool_input = { command = "x" },
+      })
+      session.inject({ event = "Stop", at = 2, message = "Done." })
+      vim.wait(200)
+      assert.equals(0, calls.restore)
+    end)
+
+    it("still shows the corner to a hidden Claude on a request", function()
+      go("hidden")
+      session.set_inline(true)
+      session.inject({
+        event = "PermissionRequest",
+        at = 1,
+        tool_name = "Bash",
+        tool_input = { command = "x" },
+      })
+      assert.equals(1, calls.show)
+    end)
+
+    it("lets the float come back once it is over", function()
+      session.set_inline(true)
+      session.set_inline(false)
+      assert.is_false(session.inline_active())
+      session.inject({
+        event = "PermissionRequest",
+        at = 1,
+        tool_name = "Bash",
+        tool_input = { command = "x" },
+      })
+      assert.equals(1, calls.restore)
+    end)
+
+    it("does not outlive the session", function()
+      session.set_inline(true)
+      session.stop()
+      assert.is_false(session.inline_active())
+    end)
   end)
 
   describe("the safety net", function()
