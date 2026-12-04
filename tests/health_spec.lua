@@ -366,6 +366,13 @@ describe("health: inline mode", function()
     end)
   end)
 
+  it("says when a session request's edits follow the session's mode", function()
+    config.setup({ inline = { review_edits = false } })
+    health.inline()
+    assert.same({}, lines("warn"))
+    assert.truthy(mentions(lines("info"), "inline.review_edits = false"))
+  end)
+
   it("does not promise your window when inline.diff_layout = false", function()
     config.setup({ inline = { diff_layout = false } })
     health.inline()

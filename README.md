@@ -100,8 +100,15 @@ links to `DiagnosticVirtualTextInfo` so they do not read as comments;
 `inline.highlight` names another group for them), and the plugin's own notes —
 the tool Claude runs, how the request ended — in `FloatingClaudeInlineNote`.
 
-When Claude edits the file without asking first (its `auto` or `acceptEdits`
-permission mode), no diff opens: Claude writes the file on disk. The buffer is
+An inline request's edits ask first even when the session lets Claude edit
+without asking (its `auto` or `acceptEdits` permission mode): for that turn
+alone, the plugin's hook answers each tool that writes a file with "ask", so
+the diff opens in your window as it would in the default mode. The rest of the
+session keeps its mode. `inline.review_edits = false` leaves it to the mode,
+from the next time Claude starts.
+
+Then, or when Claude edits without asking anyway, no diff opens: Claude writes
+the file on disk. The buffer is
 reloaded at once, the lines that changed flash for a moment
 (`FloatingClaudeInlineChanged`), and the cursor and the lines stay on the code
 they were on. So is any other file Claude writes during the request that you
@@ -350,6 +357,11 @@ inline = {
   -- Show that diff in the window you asked from, and give your file back once
   -- it is resolved. false opens it in a tab, as other diffs do.
   diff_in_window = true,
+  -- A session request's edits ask first, so their diff opens, even when the
+  -- session lets Claude edit without asking (auto or acceptEdits); the rest of
+  -- the session keeps its mode. false lets the mode decide. Read when Claude
+  -- starts.
+  review_edits = true,
   -- What `mode = "headless"` runs.
   headless = {
     -- The command, as a list; arguments are added after it.
@@ -614,6 +626,7 @@ require("floating-claude").setup({
     max_input_height = 6,
     diff_layout = "unified", -- or false
     diff_in_window = true,
+    review_edits = true,     -- false: auto/acceptEdits apply an inline edit unasked
     headless = {
       cmd = { "claude" },
       model = false,         -- false: the CLI's default
@@ -741,8 +754,10 @@ The file registers HTTP hooks: Claude Code posts each lifecycle event — a
 prompt, a tool call, a permission dialog, a paragraph it wrote, a finished or
 failed turn — to a small listener the plugin runs on `127.0.0.1`. The listener
 lives on a thread of its own, so it answers within a millisecond or two however
-busy Neovim is, and it always answers with an empty `200`: it never approves or
-changes anything. Your own hooks keep running alongside these.
+busy Neovim is, and it answers with an empty `200`: it never approves or
+changes anything. The one exception is an [inline request](#inline-mode)'s turn,
+where a tool that writes a file is answered with "ask", so it waits for you
+(`inline.review_edits`). Your own hooks keep running alongside these.
 
 Every event reaches the editor as it arrives, wherever Claude is, so the
 corner is current the moment it opens; only drawing it waits until it is up. So
@@ -888,10 +903,13 @@ it:
   lives in the settings file, in Neovim's run directory with mode `0600` —
   never on the command line, which every user on the machine can read — and the
   file is deleted when Claude exits or Neovim quits.
-- **It never decides anything.** Claude acts on what its hooks reply, so the
-  listener only ever replies with an empty `200`. For the same reason the port
-  stays open for as long as Claude runs: a port given up early could be taken
-  by another program that would answer in its place.
+- **It never approves anything.** Claude acts on what its hooks reply, so the
+  listener replies with an empty `200`, except for one answer that can only
+  hold Claude back: during an inline request's turn, a tool that writes a file
+  is answered with "ask", so its diff waits for you (`inline.review_edits =
+  false` turns that off). It never approves a call or changes one. For the same
+  reason the port stays open for as long as Claude runs: a port given up early
+  could be taken by another program that would answer in its place.
 
 [Inline mode](#inline-mode) watches one more thing, for one purpose: telling a
 draft you typed in Claude's input from the prompt Claude Code suggests there, so
