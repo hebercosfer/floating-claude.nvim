@@ -5,6 +5,25 @@ local config = require("floating-claude.config")
 
 local M = {}
 
+local function inline_enabled()
+  return config.options.inline.enabled
+end
+
+-- The lines a key in `mode` is about: the selection's, or the cursor's.
+---@param mode string
+---@return integer line1
+---@return integer line2
+local function lines_of(mode)
+  if mode == "x" then
+    -- Leave visual mode first: the marks only describe the selection once it is
+    -- over.
+    vim.cmd("normal! \27")
+    return vim.fn.line("'<"), vim.fn.line("'>")
+  end
+  local line = vim.fn.line(".")
+  return line, line
+end
+
 -- `modes` is where the key is mapped (normal only, when left out), and `fn` is
 -- given the mode it was pressed in. `enabled` keeps a key off the map while
 -- the feature behind it is off.
@@ -27,21 +46,22 @@ local ACTIONS = {
     name = "inline",
     desc = "Ask Claude about this code",
     modes = { "n", "x" },
-    enabled = function()
-      return config.options.inline.enabled
-    end,
+    enabled = inline_enabled,
     fn = function(mode)
-      local line1, line2
-      if mode == "x" then
-        -- Leave visual mode first: the marks only describe the selection once
-        -- it is over.
-        vim.cmd("normal! \27")
-        line1, line2 = vim.fn.line("'<"), vim.fn.line("'>")
-      else
-        line1 = vim.fn.line(".")
-        line2 = line1
-      end
+      local line1, line2 = lines_of(mode)
       require("floating-claude.inline").ask({ line1 = line1, line2 = line2 })
+    end,
+  },
+  {
+    -- The same, always to a `claude -p` of its own: what `inline.mode` says is
+    -- for the key above.
+    name = "inline_headless",
+    desc = "Ask a separate claude -p about this code",
+    modes = { "n", "x" },
+    enabled = inline_enabled,
+    fn = function(mode)
+      local line1, line2 = lines_of(mode)
+      require("floating-claude.inline").ask({ line1 = line1, line2 = line2, mode = "headless" })
     end,
   },
 }

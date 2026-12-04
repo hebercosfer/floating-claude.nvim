@@ -31,6 +31,9 @@ local GROUPS = {
   FloatingClaudeInlinePrompt = "DiagnosticVirtualTextHint", -- the instruction you typed (▸)
   FloatingClaudeInlineNote = "Comment", -- the plugin's own: the tool Claude runs, how it ended
   FloatingClaudeInlineAsk = "Question", -- the one where Claude is asking you something
+  -- The ❯ at the start of the input, where you type the instruction: Claude Code's
+  -- own prompt glyph, which it draws dim, as the echo of what you typed is above.
+  FloatingClaudeInputPrompt = "Comment",
   -- The lines Claude's edit changed, flashed once it is loaded into the buffer.
   FloatingClaudeInlineChanged = "DiffChange",
 }

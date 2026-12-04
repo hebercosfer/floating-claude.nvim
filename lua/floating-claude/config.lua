@@ -113,7 +113,8 @@ M.defaults = {
     -- Where a request goes. "session": typed into the Claude the float is
     -- running, so it joins that conversation with its context, tools and
     -- permissions. "headless": a `claude -p` process of its own for that one
-    -- request. `:FloatingClaudeInline session|headless` runs one the other way.
+    -- request. `:FloatingClaudeInline session|headless` runs one the other way,
+    -- and `keymaps.inline_headless` is the key for the headless one.
     mode = "session",
     -- What a request that would go to the session does when there is none to
     -- take it: Claude is not running, or is running but not heard through its
@@ -185,6 +186,10 @@ M.defaults = {
     -- `hide`, per mode: a mapping of your own on this key in either mode is
     -- left alone. It is not mapped while `inline.enabled` is false.
     inline = "<leader>ai",
+    -- The same on a key of its own that always asks a `claude -p`, as
+    -- `:FloatingClaudeInline headless` does, whatever `inline.mode` is: a
+    -- headless request one key away while a session runs. Same rules as `inline`.
+    inline_headless = "<leader>ah",
   },
 
   -- Normal- and visual-mode mappings for claudecode.nvim's commands. true:

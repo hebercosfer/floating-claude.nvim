@@ -49,10 +49,17 @@ opens right under the code. Type what you want and press `<CR>`:
  12 │ local function fetch(url)
  13 │   return http.get(url)
  14 │ end
-    ╭────────────────────────────────╮
-    │ add a retry with backoff▏      │
-    ╰────────────────────────────────╯
+    ╭─ Claude Code - Inline (Session) ─╮
+    │ ❯ add a retry with backoff▏      │
+    ╰──────────────────────────────────╯
 ```
+
+The border says where the request would go, `Session` or `Headless`, as of now:
+it changes as you type if Claude starts or stops. The `❯` is only drawn, never
+part of what is sent (`FloatingClaudeInputPrompt`). The cursor looks as it does
+in Claude's float: while the input is open, insert mode takes the terminal's
+entry in `'guicursor'` (a blinking block out of the box), and your
+`'guicursor'` is put back when it closes.
 
 `<C-j>` adds a line instead of sending (so does `<S-CR>`, in a terminal that
 tells it apart from `<CR>`), `<Esc>` leaves insert mode, and `q` or `<Esc>` in
@@ -186,7 +193,8 @@ the same; what changes is where the request goes and how an edit lands. It
 needs neither Claude in the float, nor hooks, nor claudecode.nvim.
 `:FloatingClaudeInline headless` and `:FloatingClaudeInline session` run one
 request the other way, whatever `inline.mode` says (with a range, or on the
-cursor line).
+cursor line), and `<leader>ah` (`keymaps.inline_headless`) is the key for the
+headless one: a request to a `claude -p` is one key away while a session runs.
 
 Each request is a fresh process with no memory of the last: continuity is what
 session mode is for. It is sent the file name and filetype, the lines you
@@ -361,6 +369,8 @@ keymaps = {
   -- lines. A mapping of your own on the key, in either mode, is left alone.
   -- Not mapped while `inline.enabled` is false.
   inline = "<leader>ai",
+  -- The same, always asked of a `claude -p` of its own, whatever `inline.mode` is.
+  inline_headless = "<leader>ah",
 },
 ```
 
@@ -495,8 +505,8 @@ require("floating-claude").setup({
 
 The file trees are NvimTree, neo-tree, oil, mini.files, netrw and the snacks
 explorer. floating-claude's own `<leader>aq` (hide), `<leader>ae` (events),
-`<leader>ai` ([inline mode](#inline-mode)) and `<C-x><C-m>` (minimize, inside the
-float) live under [`keymaps`](#configuration).
+`<leader>ai` and `<leader>ah` ([inline mode](#inline-mode)) and `<C-x><C-m>` (minimize,
+inside the float) live under [`keymaps`](#configuration).
 
 `keys` changes that list with lazy.nvim-style entries — any key, any command or
 function, in any `mode`:
@@ -639,6 +649,8 @@ require("floating-claude").setup({
     -- Normal- and visual-mode mapping that asks Claude about the cursor line or
     -- the selected lines (see "Inline mode"). Same rules as `hide`, per mode.
     inline = "<leader>ai",
+    -- The same, always to a `claude -p` of its own, whatever `inline.mode` is.
+    inline_headless = "<leader>ah",
   },
   -- Mappings for claudecode.nvim's commands: true for the list under "Keys",
   -- a list of entries to change it, false for none.
@@ -681,6 +693,7 @@ defaults, for when claudecode.nvim has not.
 | `FloatingClaudeInlineNote` | `Comment`     | the plugin's own: the tool Claude runs, how the request ended, why it went headless |
 | `FloatingClaudeInlineAsk` | `Question`     | the one of them where Claude asks you something |
 | `FloatingClaudeInlineChanged` | `DiffChange` | the lines Claude's edit changed, for a moment after the file is reloaded |
+| `FloatingClaudeInputPrompt` | `Comment`      | the `❯` at the start of the [inline input](#inline-mode) |
 
 ```lua
 -- e.g. the timer without your colourscheme's italic comments
@@ -696,7 +709,7 @@ vim.api.nvim_set_hl(0, "FloatingClaudeDetail", { link = "LineNr" })
 | `:FloatingClaudeToggle`        | `require("floating-claude").toggle_mini()`  | Flip between the two                     |
 | `:FloatingClaudeHide`          | `require("floating-claude").hide()`         | Take both off the screen (`<leader>aq`)  |
 | `:FloatingClaudeEvents`        | `require("floating-claude").events()`       | Show what the plugin heard from Claude (`<leader>ae`) |
-| `:FloatingClaudeInline [session\|headless\|clear]` | —                         | Ask Claude about the range, or the cursor line, as [inline mode](#inline-mode) does (`<leader>ai`), in `session` or [`headless`](#headless-mode) mode for this one request; `clear` takes its lines down, and cancels the request |
+| `:FloatingClaudeInline [session\|headless\|clear]` | —                         | Ask Claude about the range, or the cursor line, as [inline mode](#inline-mode) does (`<leader>ai`), in `session` or [`headless`](#headless-mode) mode for this one request (`<leader>ah` is the key for headless); `clear` takes its lines down, and cancels the request |
 | `:FloatingClaudeDemo [auto]`   | `require("floating-claude").demo(opts)`     | Run the [guided tour](#see-it-move)      |
 | `:FloatingClaudeDemo stop`     | `require("floating-claude").demo_stop()`    | End the tour early                       |
 
