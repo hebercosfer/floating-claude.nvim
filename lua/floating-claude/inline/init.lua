@@ -477,6 +477,16 @@ local function route(ctx)
   return { mode = "headless", note = note }
 end
 
+-- What the input wears on its border: where a request typed into it would go,
+-- as route() sees it now. A request that cannot go at all is refused, saying
+-- why, at the submit; its title keeps the mode that was asked for.
+---@param ctx floating_claude.InlineContext
+---@return string
+local function input_title(ctx)
+  local mode = route(ctx).mode or ctx.mode
+  return (" Claude Code - Inline (%s) "):format(mode == "headless" and "Headless" or "Session")
+end
+
 -- Where the request goes, or nil if it cannot, having said why.
 ---@param ctx floating_claude.InlineContext
 ---@return floating_claude.InlineRoute|nil
@@ -955,6 +965,10 @@ function M.ask(opts)
   input.open({
     win = ctx.win,
     row = ctx.row,
+    -- Asked again as you type: Claude can start or stop while the input is open.
+    title = function()
+      return input_title(ctx)
+    end,
     on_submit = function(text)
       submit(ctx, text)
     end,
