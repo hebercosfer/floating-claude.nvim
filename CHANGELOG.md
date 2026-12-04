@@ -104,6 +104,21 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 - `ClaudeCodeInlineDiffAdd` and `ClaudeCodeInlineDiffDelete`, the groups the
   review paints with, are defined as defaults (claudecode.nvim's own colours), so
   they exist when claudecode.nvim has not defined them.
+- The inline input has a title, `Claude Code - Inline (Session)` or `(Headless)`,
+  placed on its border like the float's (`float.title_pos`): the mode a request typed into it would
+  go in, which is the headless one when `inline.fallback` sends it there for want
+  of a session. It is asked again at every change to the text, so it follows
+  Claude starting or stopping while the input is open.
+- The input starts with a `❯`, as Claude Code's own input box does. It is virtual
+  text (a blank of its width starts each line after it, and a wrapped row), so it
+  is never part of what is sent and the text lines up under itself;
+  `FloatingClaudeInputPrompt`, linked to `Comment`, draws it.
+- `keymaps.inline_headless` (default `<leader>ah`, normal and visual mode) asks
+  the same about the cursor line or the selection, always of a `claude -p` of its
+  own, as `:FloatingClaudeInline headless` does, whatever `inline.mode` is. Same
+  rules as `keymaps.inline`: a mapping of your own is left alone, `false` maps
+  nothing, and it is not mapped while `inline.enabled` is false. `:checkhealth`
+  reports it beside the other.
 
 ### Changed
 

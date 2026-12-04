@@ -30,6 +30,11 @@ local function floats()
   end, vim.api.nvim_list_wins())
 end
 
+local function title_of(win)
+  local title = vim.api.nvim_win_get_config(win).title
+  return title and title[1][1]
+end
+
 local function shown(buf)
   local found = vim.api.nvim_buf_get_extmarks(buf, lines.ns, 0, -1, { details = true })
   if #found == 0 then
@@ -74,6 +79,31 @@ describe("inline", function()
       local wins = floats()
       assert.equals(1, #wins)
       assert.same({ 3, 0 }, vim.api.nvim_win_get_config(wins[1]).bufpos)
+    end)
+
+    describe("the title on the input", function()
+      local HEADLESS = " Claude Code - Inline (Headless) "
+
+      it("says Headless for a request asked for headless by name", function()
+        inline.ask({ line1 = 2, line2 = 4, mode = "headless" })
+        local wins = floats()
+        assert.equals(1, #wins)
+        assert.equals(HEADLESS, title_of(wins[1]))
+        assert.equals("center", vim.api.nvim_win_get_config(wins[1]).title_pos)
+      end)
+
+      it("says Headless with inline.mode = headless, asked for by no name", function()
+        config.setup({ inline = { mode = "headless" } })
+        inline.ask({ line1 = 2, line2 = 4 })
+        assert.equals(HEADLESS, title_of(floats()[1]))
+      end)
+
+      it("says Headless when there is no Claude to take it, and the fallback is on", function()
+        assert.equals("session", config.options.inline.mode)
+        assert.equals("headless", config.options.inline.fallback)
+        inline.ask({ line1 = 2, line2 = 4 })
+        assert.equals(HEADLESS, title_of(floats()[1]))
+      end)
     end)
 
     it("shows the instruction above the range once submitted", function()
@@ -242,6 +272,67 @@ describe("inline", function()
       vim.api.nvim_win_set_cursor(0, { 2, 1 })
       keys("vj<leader>ai")
       assert.same({ line1 = 2, line2 = 3 }, ask)
+    end)
+
+    it("follows inline.mode: it names no mode of its own", function()
+      config.setup({ inline = { mode = "headless" } })
+      keymaps.apply()
+      vim.api.nvim_win_set_cursor(0, { 3, 0 })
+      keys("<leader>ai")
+      assert.same({ line1 = 3, line2 = 3 }, ask)
+    end)
+
+    describe("for headless", function()
+      it("asks about the cursor line from normal mode, in headless mode", function()
+        vim.api.nvim_win_set_cursor(0, { 3, 0 })
+        keys("<leader>ah")
+        assert.same({ line1 = 3, line2 = 3, mode = "headless" }, ask)
+      end)
+
+      it("asks about the selected lines from visual mode, and leaves it", function()
+        vim.api.nvim_win_set_cursor(0, { 2, 0 })
+        keys("Vjj<leader>ah")
+        assert.same({ line1 = 2, line2 = 4, mode = "headless" }, ask)
+        assert.equals("n", vim.api.nvim_get_mode().mode)
+      end)
+
+      it("reads a selection made upwards, and a characterwise one, by its lines", function()
+        vim.api.nvim_win_set_cursor(0, { 4, 0 })
+        keys("vkk<leader>ah")
+        assert.same({ line1 = 2, line2 = 4, mode = "headless" }, ask)
+        vim.api.nvim_win_set_cursor(0, { 2, 1 })
+        keys("vj<leader>ah")
+        assert.same({ line1 = 2, line2 = 3, mode = "headless" }, ask)
+      end)
+
+      it("is headless whatever inline.mode says", function()
+        for _, mode in ipairs({ "session", "headless" }) do
+          config.setup({ inline = { mode = mode } })
+          keymaps.apply()
+          ask = nil
+          vim.api.nvim_win_set_cursor(0, { 2, 0 })
+          keys("<leader>ah")
+          assert.same({ line1 = 2, line2 = 2, mode = "headless" }, ask, "inline.mode = " .. mode)
+        end
+      end)
+
+      it("is a request for headless by name: it is never handed to a session", function()
+        inline.ask = original
+        start = process.start
+        local started = 0
+        process.start = function()
+          started = started + 1
+          return { stop = function() end }
+        end
+        vim.api.nvim_win_set_cursor(0, { 2, 0 })
+        keys("<leader>ah")
+        local wins = floats()
+        assert.equals(1, #wins)
+        assert.equals(" Claude Code - Inline (Headless) ", title_of(wins[1]))
+        typed("add a retry<CR>")
+        assert.equals(1, started)
+        process.start = start
+      end)
     end)
   end)
 end)
