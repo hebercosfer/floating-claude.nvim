@@ -11,6 +11,16 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 
 ## [Unreleased]
 
+### Changed
+
+- The 0.1.x line, for Neovim 0.10, is retired, and 0.1.3 is its last release.
+  This is a decision, not a pause: it takes no more fixes, and nothing from a
+  newer release will be backported to it, now or later, inline mode included.
+  Neovim 0.10 has had no upstream fixes since 0.11, and nobody has asked for the
+  line. The branch, the tags and the releases stay, so `~0.1.0` keeps working.
+  A floor that moves up no longer leaves a maintained line behind either; the
+  README's "Older Neovim" says so.
+
 ## [0.6.0] - 2026-12-08
 
 Inline mode: ask Claude about the code in front of you, from where it is, and
