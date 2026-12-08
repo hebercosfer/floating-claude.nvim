@@ -398,9 +398,9 @@ install both, remap one of them — `keymaps.inline` is this plugin's.
 
 - Neovim 0.11+
 - [coder/claudecode.nvim](https://github.com/coder/claudecode.nvim) — `main`,
-  tested at [`af04fbf`](https://github.com/coder/claudecode.nvim/commit/af04fbf9c27c5c06b4d1ff022b551aa94e1df4aa)
-  (v0.3.0 + 142, 2026-11-02); v0.2.0 is the floor
-- Claude Code CLI 2.1+ — tested at 2.1.318; heard through its hooks from 2.1.301
+  tested at [`b9a7edf`](https://github.com/coder/claudecode.nvim/commit/b9a7edf6056c0e8995c75634f588413b3b83ac01)
+  (v0.4.0 + 153, 2026-12-03); v0.2.0 is the floor
+- Claude Code CLI 2.1+ — tested at 2.1.337; heard through its hooks from 2.1.301
 
 Both are hard requirements, not suggestions: this plugin implements
 claudecode.nvim's terminal provider interface and follows what Claude Code
@@ -957,9 +957,9 @@ is spawned; `:checkhealth floating-claude` reports what you actually have.
 
 | Dependency      | Minimum | Tested against                    |
 | --------------- | ------- | --------------------------------- |
-| Neovim          | 0.11    | 0.12.6                            |
-| claudecode.nvim | 0.2.0   | `main` @ `af04fbf` (v0.3.0 + 142) |
-| Claude Code CLI | 2.1.0   | 2.1.318                           |
+| Neovim          | 0.11    | 0.12.7                            |
+| claudecode.nvim | 0.2.0   | `main` @ `b9a7edf` (v0.4.0 + 153) |
+| Claude Code CLI | 2.1.0   | 2.1.337                           |
 
 From claudecode.nvim we need `terminal.ensure_visible` — what lets a minimized
 Claude *stay* minimized while you resolve a diff — and the `claudecode.diff`
@@ -988,7 +988,7 @@ opens as any other does: in claudecode.nvim's own layout, in a new tab.
 A mismatch is a warning, never a hard failure: the float still works, the
 automatic minimize/restore is what degrades. To freeze the tested pair instead
 of tracking `main`, pin it in your plugin spec
-(`{ "coder/claudecode.nvim", commit = "af04fbf" }`).
+(`{ "coder/claudecode.nvim", commit = "b9a7edf" }`).
 
 ## Versioning
 
@@ -1029,7 +1029,7 @@ Neovim; only what genuinely needs the higher floor is `main`-only.
 
 | Neovim | Plugin line | Branch              | Pin with             |
 | ------ | ----------- | ------------------- | -------------------- |
-| 0.11+  | 0.5.x       | `main`              | `version = "~0.5.0"` |
+| 0.11+  | 0.6.x       | `main`              | `version = "~0.6.0"` |
 | 0.10   | 0.1.x       | `support/nvim-0.10` | `version = "~0.1.0"` |
 
 ```lua
@@ -1078,7 +1078,7 @@ the suite never depends on which version happens to be checked out. Claude Code
 is stubbed the same way, by a shell script that prints a version string.
 
 GitHub Actions runs the same `make test` on Neovim 0.11.7 (the floor above),
-0.12.6 and nightly, plus `stylua --check`. A nightly failure is reported but
+0.12.7 and nightly, plus `stylua --check`. A nightly failure is reported but
 does not fail the run.
 
 ## Layout
