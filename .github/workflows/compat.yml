@@ -3,7 +3,11 @@ name: Compat
 # ci.yml pins the world so a change upstream cannot turn this repo red on its
 # own. This workflow does the opposite on purpose: it runs against whatever
 # claudecode.nvim and the Claude Code CLI are shipping right now, so drift
-# surfaces here on a schedule instead of in somebody's editor.
+# surfaces here instead of in somebody's editor.
+#
+# This line is retired, so there is no schedule any more: it used to run every
+# Monday, and filed an issue when the line stopped holding up. It runs when
+# started by hand, and on a pull request that touches its own files.
 #
 # The unit suite structurally cannot do this job. tests/minimal_init.lua keeps
 # claudecode.nvim off the runtimepath and every spec stubs it into
@@ -12,10 +16,6 @@ name: Compat
 # check lives in tests/integration/ and only runs from here.
 
 on:
-  schedule:
-    # Mondays, 04:17 UTC. Off the hour deliberately: GitHub queues scheduled
-    # runs and the top of the hour is the most contended slot.
-    - cron: "17 4 * * 1"
   workflow_dispatch:
   # Changes to the machinery should prove themselves on the PR rather than a
   # week later, when the reason is out of your head.

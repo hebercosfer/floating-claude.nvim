@@ -12,6 +12,17 @@ patches — is written out once, in the README's
 
 ## [Unreleased]
 
+### Changed
+
+- This line is retired, and 0.1.3 is its last release. That is a decision, not a
+  pause: it takes no more fixes, and nothing from a newer release will be
+  backported to it, now or later. Neovim 0.10 has had no upstream fixes since
+  0.11, and nobody has asked for the line. The branch, the tags and the releases
+  stay, so `~0.1.0` keeps working; development continues on `main`, which needs
+  Neovim 0.11+.
+- The weekly `Compat` workflow no longer runs on a schedule. It runs when started
+  by hand, or on a pull request that touches its own files.
+
 ## [0.1.3] - 2026-11-05
 
 Everything `main` shipped as [0.5.0](https://github.com/hebercosfer/floating-claude.nvim/blob/main/CHANGELOG.md)
