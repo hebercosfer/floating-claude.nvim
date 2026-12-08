@@ -11,6 +11,12 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+Inline mode: ask Claude about the code in front of you, from where it is, and
+see what it does there. In the session you already have, or in a `claude -p` of
+its own.
+
 ### Added
 
 - Inline mode: ask Claude about the code in front of you, from where it is.
@@ -46,9 +52,19 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   for them) for Claude's words, `FloatingClaudeInlineNote` (`Comment`) for the
   plugin's own notes, and `FloatingClaudeInlineAsk` (`Question`) for the one
   where Claude asks you something.
-- When Claude edits a file without asking first (Claude Code's `auto` or
-  `acceptEdits` permission mode), no diff opens and Claude writes the file on
-  disk: during an inline request's turn, the `PostToolUse` of an `Edit`,
+- `inline.review_edits` (default `true`): an inline request's edits ask first,
+  whatever permission mode the session is in. During the request's turn, the
+  hook the plugin already listens on answers a `PreToolUse` for an `Edit`,
+  `MultiEdit`, `Write` or `NotebookEdit` with "ask", so the diff opens in your
+  window even in Claude Code's `auto` or `acceptEdits` mode, and the rest of the
+  session keeps its mode. The turn ends at the next prompt, `Stop`,
+  `StopFailure` or `SessionEnd`. "ask" only adds a prompt: it never approves a
+  call or changes its input. The listener used to answer every hook with an
+  empty `200`; this is its one exception. It is read when Claude starts, and
+  `false` leaves the decision to the session's mode (`:checkhealth` says so).
+- When an edit is written without a diff to review (`inline.review_edits =
+  false`, with Claude Code in its `auto` or `acceptEdits` permission mode), no
+  diff opens and Claude writes the file on disk: during an inline request's turn, the `PostToolUse` of an `Edit`,
   `MultiEdit`, `Write` or `NotebookEdit` reloads the file's buffer at once,
   without a prompt, keeps the cursor and the lines on the code they were on, and
   flashes the lines that changed for a moment (`FloatingClaudeInlineChanged`,
@@ -140,10 +156,17 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 
 ### Compatibility
 
+- Neovim 0.11+
+- claudecode.nvim `main` @ `b9a7edf` (v0.4.0 + 153); minimum 0.2.0
+- Claude Code CLI 2.1.337; minimum 2.1.0, and 2.1.301 to be heard through its
+  hooks
 - Inline mode in session mode needs Claude's hooks, so a Claude Code new enough
   to be heard through them, and for the diff in your window a claudecode.nvim
   that passes `compat.unified_diff()`. Headless mode needs only a `claude` it can
-  run. The pinned pair has not moved.
+  run.
+- The pinned pair moved, as a re-verify: nothing in the plugin had to change for
+  it. The compatibility suite passes against both, and CI now runs Neovim 0.12.7
+  in place of 0.12.6.
 - float-claude.nvim maps the same default `<leader>ai`. If you install both,
   remap one of them.
 
@@ -483,7 +506,8 @@ First release.
 - claudecode.nvim `main` @ `2390c6e` (v0.3.0 + 53); minimum 0.2.0
 - Claude Code CLI 2.1.220; minimum 2.1.0
 
-[Unreleased]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.2.0...v0.3.0
