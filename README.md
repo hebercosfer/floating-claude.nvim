@@ -410,8 +410,8 @@ and for everything on a CLI older than 2.1.301. So an older claudecode.nvim (no
 status area) leaves the auto-minimize silently not working. See
 [Compatibility](#compatibility).
 
-On an older Neovim? Previous floors keep their own maintained lines — see
-[Older Neovim](#older-neovim).
+On Neovim 0.10? The last release that runs there is 0.1.3. That line is retired
+and gets no fixes or backports — see [Older Neovim](#older-neovim).
 
 ## Installation
 
@@ -1022,22 +1022,33 @@ dependencies = { { "hebercosfer/floating-claude.nvim", version = "*" } },
 
 ### Older Neovim
 
-Raising the minimum Neovim is a breaking change, so it takes a minor bump and
-the outgoing line keeps going on its own branch, named `support/nvim-<floor>`.
-Those branches take fixes, and features too where they work without the newer
-Neovim; only what genuinely needs the higher floor is `main`-only.
+Neovim 0.11 is the floor. Neovim 0.10 stopped getting fixes upstream when 0.11
+came out (0.10.4 is its last release), and nothing built here since 0.1.3 was
+made for it.
 
-| Neovim | Plugin line | Branch              | Pin with             |
-| ------ | ----------- | ------------------- | -------------------- |
-| 0.11+  | 0.6.x       | `main`              | `version = "~0.6.0"` |
-| 0.10   | 0.1.x       | `support/nvim-0.10` | `version = "~0.1.0"` |
+The 0.1.x line, the one for 0.10, is **retired**, and 0.1.3 is its last release.
+That is a decision, not a pause: nothing will be fixed on it, and nothing from a
+newer release will be backported to it, now or later. Inline mode, and everything
+after 0.1.3, is not on it and will not be. It stays installable, on the
+`support/nvim-0.10` branch and under its tags, so a pin keeps working:
+
+| Neovim | Plugin line | Status                     | Pin with             |
+| ------ | ----------- | -------------------------- | -------------------- |
+| 0.11+  | 0.6.x       | maintained, on `main`      | `version = "~0.6.0"` |
+| 0.10   | 0.1.x       | retired, 0.1.3 is the last | `version = "~0.1.0"` |
 
 ```lua
 dependencies = { { "hebercosfer/floating-claude.nvim", version = "~0.1.0" } },
 ```
 
-`~0.1.0` accepts 0.1.1 and 0.1.2 but never 0.2.0, so a floor you cannot run
-never arrives as an update.
+`~0.1.0` keeps you on 0.1.x, so a release your Neovim cannot run never arrives
+as an update. Without a pin, `version = "*"` takes the newest release, and that
+one needs 0.11.
+
+Raising the minimum Neovim is a breaking change, so it takes a minor bump. The
+outgoing floor does not get a maintained line of its own, and nothing is
+backported to it: the last release that runs on it stays installable with a `~`
+pin, and that is all.
 
 ## Tests
 
