@@ -2,15 +2,15 @@
 
 [![CI](https://github.com/hebercosfer/floating-claude.nvim/actions/workflows/ci.yml/badge.svg?branch=support%2Fnvim-0.10)](https://github.com/hebercosfer/floating-claude.nvim/actions/workflows/ci.yml?query=branch%3Asupport%2Fnvim-0.10)
 
-> [!NOTE]
-> **This is the Neovim 0.10 maintenance line (0.1.x).** Active development
-> continues on [`main`](https://github.com/hebercosfer/floating-claude.nvim),
-> which requires Neovim 0.11+. This branch keeps taking fixes, and features too
-> where they work without a newer Neovim; only what genuinely needs the higher
-> floor is `main`-only.
+> [!IMPORTANT]
+> **This line is retired.** It is the Neovim 0.10 line (0.1.x), and **0.1.3 is
+> its last release.** That is a decision, not a pause: it takes no more fixes,
+> and nothing from a newer release will be backported to it, now or later.
+> Neovim 0.10 itself has had no upstream fixes since 0.11 came out.
 >
-> Pin to this line with `version = "~0.1.0"`. On Neovim 0.11 or later, use
-> `main` instead.
+> It stays installable, so a `version = "~0.1.0"` pin keeps working. Development
+> continues on [`main`](https://github.com/hebercosfer/floating-claude.nvim),
+> which requires Neovim 0.11+; use that on 0.11 or later.
 
 > **For those who read the code, we salute you!** For a long time there was no
 > API for "what is Claude doing right now", so this plugin found out by squinting
@@ -566,9 +566,10 @@ is stubbed the same way, by a shell script that prints a version string.
 GitHub Actions runs the same `make test` on Neovim 0.10.4 — the floor above, and
 the newest 0.10 there is — plus `stylua --check`. That is the whole matrix: this
 line exists for 0.10, so 0.10 is what it proves, and newer releases are `main`'s
-to cover. The weekly `Compat` workflow pins the same 0.10.4 and lets everything
+to cover. The `Compat` workflow pins the same 0.10.4 and lets everything
 else float, so a red run there means claudecode.nvim or the CLI drifted rather
-than that Neovim moved on.
+than that Neovim moved on. It used to run every week; with the line retired it
+runs only when started by hand, or when its own files change.
 
 ## Layout
 
