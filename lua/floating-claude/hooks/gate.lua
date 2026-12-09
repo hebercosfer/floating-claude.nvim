@@ -1,11 +1,17 @@
 -- The one decision the listener ever sends back: during an inline request's
 -- turn, a tool that writes a file asks first.
 --
--- With edits allowed without asking (Claude Code's auto or acceptEdits mode),
--- Claude writes the file itself and no diff opens, so an inline request lands
--- with nothing to review. A PreToolUse hook that answers "ask" sends that one
--- call to the permission prompt -- the diff, with the editor connected --
--- whatever mode the session is in, and leaves every other call to the mode.
+-- With edits allowed without asking (Claude Code's auto, acceptEdits or
+-- bypassPermissions mode), Claude writes the file itself and no diff opens, so
+-- an inline request lands with nothing to review. A PreToolUse hook that
+-- answers "ask" sends that one call to the permission prompt -- the diff, with
+-- the editor connected -- whatever mode the session is in, and leaves every
+-- other call to the mode.
+--
+-- Checked against a real `claude -p` in each of those three modes: a Write is
+-- made without this answer and is not made with it. In the other modes (the
+-- default, dontAsk, plan) an edit asks or is refused already, so there is
+-- nothing for the answer to add.
 --
 -- The thread tells an inline turn from its prompt: a UserPromptSubmit that
 -- carries `marker` (the inline request's frame) arms the gate, and the next

@@ -1,7 +1,8 @@
 -- A file Claude wrote on disk, brought into its buffer during an inline turn.
 --
--- With edits allowed without asking (Claude Code's auto or acceptEdits mode),
--- Claude never opens a diff: it writes the file itself, and Neovim's buffer
+-- With edits allowed without asking (Claude Code's auto, acceptEdits or
+-- bypassPermissions mode), Claude never opens a diff: it writes the file
+-- itself, and Neovim's buffer
 -- keeps the old text until something runs :checktime -- a focus change, which
 -- never comes while you stay in Neovim. The PostToolUse of a tool that writes
 -- (written()) names the file; buffer_for() finds its buffer; reload() brings it
