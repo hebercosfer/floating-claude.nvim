@@ -11,6 +11,12 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-09
+
+A `terminal_cmd` that starts with `~` now works, two claims about inline mode
+are checked against a real Claude Code and stated exactly, and the 0.1.x line
+is retired.
+
 ### Changed
 
 - The 0.1.x line, for Neovim 0.10, is retired, and 0.1.3 is its last release.
@@ -46,6 +52,10 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   screen; the terminal itself failed to start the same path. The `~` of the
   command's binary is now expanded for both, and the rest of the command is
   left as it is.
+
+### Compatibility
+
+- The pinned pair is the one 0.6.0 shipped with; nothing in it moved.
 
 ## [0.6.0] - 2026-12-08
 
@@ -542,7 +552,8 @@ First release.
 - claudecode.nvim `main` @ `2390c6e` (v0.3.0 + 53); minimum 0.2.0
 - Claude Code CLI 2.1.220; minimum 2.1.0
 
-[Unreleased]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hebercosfer/floating-claude.nvim/compare/v0.3.0...v0.4.0
