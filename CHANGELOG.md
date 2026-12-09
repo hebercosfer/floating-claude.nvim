@@ -20,6 +20,21 @@ Claude Code pair in `compat.lua` moves — is written out once, in the README's
   line. The branch, the tags and the releases stay, so `~0.1.0` keeps working.
   A floor that moves up no longer leaves a maintained line behind either; the
   README's "Older Neovim" says so.
+- `inline.review_edits` is now documented for `bypassPermissions` as well as
+  `auto` and `acceptEdits`. Checked against a real Claude Code (2.1.340) with
+  the hook answering "ask": a file write is made in each of those three modes
+  without it, and is not made with it. In the other modes (the default,
+  `dontAsk`, `plan`) an edit already asks or is refused, so there was nothing
+  for the hook to add. Nothing changed in how it behaves; the docs, the
+  `inline.review_edits` comment and `:checkhealth` now name the mode.
+- The README now says a headless request loads none of your `CLAUDE.md` files
+  either, user-level or project-level. That was the intent of
+  `--setting-sources ""`, and it had not been checked. Run against a real
+  `claude -p` with the plugin's own arguments, the request does not see them,
+  while the same request without `--setting-sources ""` and
+  `--disable-slash-commands` does. (`--bare` would also skip them, but it never
+  reads OAuth or the keychain, so it would break the mode for anyone logged in
+  with a subscription.)
 
 ### Fixed
 

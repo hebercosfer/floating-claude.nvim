@@ -101,11 +101,11 @@ links to `DiagnosticVirtualTextInfo` so they do not read as comments;
 the tool Claude runs, how the request ended — in `FloatingClaudeInlineNote`.
 
 An inline request's edits ask first even when the session lets Claude edit
-without asking (its `auto` or `acceptEdits` permission mode): for that turn
-alone, the plugin's hook answers each tool that writes a file with "ask", so
-the diff opens in your window as it would in the default mode. The rest of the
-session keeps its mode. `inline.review_edits = false` leaves it to the mode,
-from the next time Claude starts.
+without asking (its `auto`, `acceptEdits` or `bypassPermissions` permission
+mode): for that turn alone, the plugin's hook answers each tool that writes a
+file with "ask", so the diff opens in your window as it would in the default
+mode. The rest of the session keeps its mode. `inline.review_edits = false`
+leaves it to the mode, from the next time Claude starts.
 
 Then, or when Claude edits without asking anyway, no diff opens: Claude writes
 the file on disk. The buffer is
@@ -207,8 +207,8 @@ Each request is a fresh process with no memory of the last: continuity is what
 session mode is for. It is sent the file name and filetype, the lines you
 selected, `inline.headless.context_lines` lines either side of them, and the
 diagnostics in your selection, from the buffer as it is — saved or not. It runs
-with no tools and none of your settings, hooks, slash commands or MCP servers,
-so it only sees the code it is sent: it cannot read another file, run anything
+with no tools and none of your settings, `CLAUDE.md` files, hooks, slash
+commands or MCP servers, so it only sees the code it is sent: it cannot read another file, run anything
 or touch your file, and nothing it does waits on an approval.
 
 Claude answers or edits, and the lines say which as it writes. An **answer**
@@ -358,9 +358,9 @@ inline = {
   -- it is resolved. false opens it in a tab, as other diffs do.
   diff_in_window = true,
   -- A session request's edits ask first, so their diff opens, even when the
-  -- session lets Claude edit without asking (auto or acceptEdits); the rest of
-  -- the session keeps its mode. false lets the mode decide. Read when Claude
-  -- starts.
+  -- session lets Claude edit without asking (auto, acceptEdits or
+  -- bypassPermissions); the rest of the session keeps its mode. false lets the
+  -- mode decide. Read when Claude starts.
   review_edits = true,
   -- What `mode = "headless"` runs.
   headless = {
@@ -626,7 +626,7 @@ require("floating-claude").setup({
     max_input_height = 6,
     diff_layout = "unified", -- or false
     diff_in_window = true,
-    review_edits = true,     -- false: auto/acceptEdits apply an inline edit unasked
+    review_edits = true,     -- false: auto/acceptEdits/bypassPermissions apply an inline edit unasked
     headless = {
       cmd = { "claude" },
       model = false,         -- false: the CLI's default

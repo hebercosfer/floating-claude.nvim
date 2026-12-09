@@ -151,9 +151,9 @@ M.defaults = {
     -- once it is resolved. false opens it in a tab, as other diffs do.
     diff_in_window = true,
     -- A session request's edits ask first, so their diff opens, even when
-    -- the session lets Claude edit without asking (its auto or acceptEdits
-    -- mode); the rest of the session keeps its mode. false lets the session's
-    -- mode decide. Read when Claude starts.
+    -- the session lets Claude edit without asking (its auto, acceptEdits or
+    -- bypassPermissions mode); the rest of the session keeps its mode. false
+    -- lets the session's mode decide. Read when Claude starts.
     review_edits = true,
     -- What `mode = "headless"` runs.
     headless = {
